@@ -40,11 +40,10 @@ class MeshPool {
 
 // ── Pre-configured pools ──────────────────────────────────────────────
 
+const playerBulletGeo = new THREE.SphereGeometry(0.1, 4, 4);
+const playerBulletMat = new THREE.MeshBasicMaterial({ color: 0xFFFF00 });
 export const playerBulletPool = new MeshPool(
-  () => new THREE.Mesh(
-    new THREE.SphereGeometry(0.1, 4, 4),
-    new THREE.MeshBasicMaterial({ color: 0xFFFF00 })
-  ), 20
+  () => new THREE.Mesh(playerBulletGeo, playerBulletMat), 20
 );
 
 const policeBulletMat = new THREE.MeshBasicMaterial({ color: 0xFF6600 });
@@ -62,7 +61,7 @@ export const gangBulletPool = new MeshPool(
 const smokeMat = new THREE.MeshBasicMaterial({ color: 0xCCCCCC, transparent: true, opacity: 0.5 });
 const smokeGeo = new THREE.SphereGeometry(0.2, 4, 4);
 export const tireSmokePool = new MeshPool(
-  () => new THREE.Mesh(smokeGeo, smokeMat), 50
+  () => new THREE.Mesh(smokeGeo, smokeMat.clone()), 50
 );
 
 export const tankShellPool = new MeshPool(

@@ -2,6 +2,7 @@ import { scene } from './renderer.js';
 import { state } from './state.js';
 import { playerBulletPool, policeBulletPool, gangBulletPool, tireSmokePool, tankShellPool, missilePool } from './object-pool.js';
 import { registerCivilianKill, registerPoliceKill } from './player.js';
+import { triggerExplosion, spawnTrail, applyPlayerDamage } from './inventory.js';
 import { launchNpcRagdoll } from './npc-ragdoll.js';
 
 // ── System Registry ──────────────────────────────────────────────────────
@@ -32,7 +33,29 @@ export function playerBulletSystem(dt) {
     b.z += b.dz * dt;
     b.life -= dt;
 
+    // Apply gravity for grenades and rockets
+    if (b.gravity) {
+      b.dy += b.gravity * dt;
+    }
+
+    // Spawn trail for rockets
+    if (b.isRocket && state.frameCount % 2 === 0) {
+      spawnTrail(b.x, b.y, b.z);
+    }
+
+    // Hit ground check for grenades/rockets
+    if (b.y <= 0.1 && b.explosive) {
+      triggerExplosion(b.x, b.y, b.z, b.explosionRadius, b.damage);
+      playerBulletPool.release(b.mesh);
+      bullets[i] = bullets[--count];
+      continue;
+    }
+
     if (b.life <= 0) {
+      // Grenades explode when timer runs out
+      if (b.explosive) {
+        triggerExplosion(b.x, b.y, b.z, b.explosionRadius, b.damage);
+      }
       playerBulletPool.release(b.mesh);
       bullets[i] = bullets[--count];
       continue;
@@ -46,14 +69,18 @@ export function playerBulletSystem(dt) {
       if (!npc.alive) continue;
       const dx = npc.x - b.x, dz = npc.z - b.z;
       if (dx * dx + dz * dz < 2) {
-        npc.alive = false;
-        npc.mesh.rotation.x = Math.PI / 2;
-        npc.respawnTimer = 15;
-        npc.aggressive = false;
-        setTimeout(() => { npc.mesh.visible = false; }, 1000);
+        if (b.explosive) {
+          triggerExplosion(b.x, b.y, b.z, b.explosionRadius, b.damage);
+        } else {
+          npc.alive = false;
+          npc.mesh.rotation.x = Math.PI / 2;
+          npc.respawnTimer = 15;
+          npc.aggressive = false;
+          setTimeout(() => { npc.mesh.visible = false; }, 1000);
+          registerCivilianKill();
+        }
         playerBulletPool.release(b.mesh);
         bullets[i] = bullets[--count];
-        registerCivilianKill();
         hit = true;
         break;
       }
@@ -65,11 +92,15 @@ export function playerBulletSystem(dt) {
       const cop = state.policeOfficers[j];
       const dx = cop.x - b.x, dz = cop.z - b.z;
       if (dx * dx + dz * dz < 2) {
-        scene.remove(cop.mesh);
-        state.policeOfficers.splice(j, 1);
+        if (b.explosive) {
+          triggerExplosion(b.x, b.y, b.z, b.explosionRadius, b.damage);
+        } else {
+          scene.remove(cop.mesh);
+          state.policeOfficers.splice(j, 1);
+          registerPoliceKill();
+        }
         playerBulletPool.release(b.mesh);
         bullets[i] = bullets[--count];
-        registerPoliceKill();
         hit = true;
         break;
       }
@@ -82,13 +113,17 @@ export function playerBulletSystem(dt) {
       if (gnpc.ragdoll && gnpc.ragdoll.active) continue;
       const dx = gnpc.x - b.x, dz = gnpc.z - b.z;
       if (dx * dx + dz * dz < 2) {
-        gnpc.dead = true;
-        gnpc.mesh.rotation.x = Math.PI / 2;
-        gnpc.respawnTimer = 15;
-        setTimeout(() => { gnpc.mesh.visible = false; }, 1000);
+        if (b.explosive) {
+          triggerExplosion(b.x, b.y, b.z, b.explosionRadius, b.damage);
+        } else {
+          gnpc.dead = true;
+          gnpc.mesh.rotation.x = Math.PI / 2;
+          gnpc.respawnTimer = 15;
+          setTimeout(() => { gnpc.mesh.visible = false; }, 1000);
+          registerCivilianKill();
+        }
         playerBulletPool.release(b.mesh);
         bullets[i] = bullets[--count];
-        registerCivilianKill();
         hit = true;
         break;
       }
@@ -121,7 +156,7 @@ export function policeBulletSystem(dt) {
 
     const dx = state.player.x - b.x, dz = state.player.z - b.z;
     if (dx * dx + dz * dz < 2 && !state.isInVehicle) {
-      state.health -= 15;
+      applyPlayerDamage(15);
       policeBulletPool.release(b.mesh);
       bullets[i] = bullets[--count];
     }
@@ -155,7 +190,7 @@ export function gangBulletSystem(dt) {
     const px = state.player.x, pz = state.player.z;
     const pdx = px - b.x, pdz = pz - b.z;
     if (pdx * pdx + pdz * pdz < 2 && !state.isInVehicle && !state.isDead) {
-      state.health -= 15;
+      applyPlayerDamage(15);
       gangBulletPool.release(b.mesh);
       bullets[i] = bullets[--count];
       continue;
@@ -220,7 +255,7 @@ export function tankShellSystem(dt) {
 
     if (s.life <= 0 || s.y <= 0 || hitPlayer) {
       if (hitPlayer && !state.isDead) {
-        state.health -= 60;
+        applyPlayerDamage(60);
         state.cameraShake.intensity = 1.5;
         state.cameraShake.timer = 0.8;
       }
@@ -257,7 +292,7 @@ export function missileSystem(dt) {
 
     if (expired || hitPlayer) {
       if (hitPlayer && !state.isDead) {
-        state.health -= 40;
+        applyPlayerDamage(40);
         state.cameraShake.intensity = 1.2;
         state.cameraShake.timer = 0.6;
       }

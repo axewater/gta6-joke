@@ -38,6 +38,10 @@ export const state = {
   hemi: null,
   isPunching: false,
   punchTimer: 0,
+  punchHand: 'right',      // alternates left/right
+  punchPhase: 'idle',       // idle | windup | strike | retract
+  punchHitRegistered: false,// prevents double-hit per punch
+  combatTarget: null,       // NPC currently being fought (for health bar)
   isDead: false,
   deathTimer: 0,
   radioTimer: 0,
@@ -48,6 +52,18 @@ export const state = {
   policeBullets: [],
   policeOfficers: [],
   shootCooldown: 0,
+  // Inventory system
+  inventory: null,
+  currentWeaponSlot: 0,
+  currentWeaponType: 'fist',
+  armor: 0,
+  maxArmor: 100,
+  maxHealth: 100,
+  upgrades: { sprintBoost: false, healthBoost: false },
+  dropPickups: [],
+  weaponMesh: null,
+  shopMenuOpen: false,
+  shopMenuSelection: 0,
   // Ragdoll
   ragdoll: { active: false, vx: 0, vy: 0, vz: 0, rotX: 0, rotZ: 0, timer: 0, lethal: false },
   // Camera shake
@@ -96,4 +112,44 @@ export const state = {
   spatialGrid: null,
   mergedMeshes: [],
   grassInstances: [],
+
+  // UI system state
+  ui: {
+    phoneOpen: false,
+    discoveredAreas: new Set(),
+    currentDistrict: null,
+    achievements: new Set(),
+    stats: {
+      peoplePunched: 0,
+      carsStolen: 0,
+      distanceWalked: 0,
+      distanceDriven: 0,
+    },
+    _wastedOnce: false,
+  },
+
+  // Interior system
+  currentInterior: null,
+  interiorReturnX: 0,
+  interiorReturnZ: 0,
+  nearShop: null,
+  nearExit: false,
+  nearInteraction: null,
+  shops: [],
+
+  // Quest system
+  quests: {
+    definitions: [],   // all quest definitions
+    active: null,      // currently active quest id (or null)
+    completed: [],     // list of completed quest ids
+    givers: [],        // quest giver NPC objects (scene meshes)
+    markers: [],       // active objective markers (scene meshes)
+    checkpoints: [],   // race checkpoint rings
+    questVehicle: null, // special quest vehicle ref
+    objectiveState: {}, // per-quest mutable objective tracking
+    notification: { text: '', timer: 0, type: '' },
+    dialogOpen: false,
+    dialogQuest: null,
+    celebrationTimer: 0,
+  },
 };

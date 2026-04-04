@@ -6,7 +6,11 @@ import { createPlayer, createNPCs, createGangNPCs } from './characters.js';
 import { spawnVehicles, createTrafficCars } from './vehicles.js';
 import { updateRagdoll, checkVehiclePlayerCollision, triggerRagdoll } from './physics.js';
 import { updateNPCs, updateTrafficCars, updatePolice, updatePoliceOfficers, updateTanks, updateGangNPCs } from './ai.js';
-import { updatePlayer, updateVehicle, handleVehicleToggle, handlePunch, handleShoot, updateMoneyPickups, updateWanted, updateDeath } from './player.js';
+import { updatePlayer, updateVehicle, handleVehicleToggle, updateMoneyPickups, updateWanted, updateDeath } from './player.js';
+import { initInventory, updateInventory, fireWeapon, switchWeaponByNumber, cycleWeapon, openShopMenu, closeShopMenu, handleShopInput, updatePunchParticles } from './inventory.js';
+import { initUI, updateUI, isPhoneOpen } from './ui.js';
+import { initInteriors, updateInteriors } from './interiors.js';
+import { initCityLife, updateCityLife } from './city-life.js';
 import { createRain, updateRain } from './weather.js';
 import { updateCamera } from './camera.js';
 import { initHUD, updateHUD, updateMinimap } from './hud.js';
@@ -23,6 +27,8 @@ import { initTouchControls, updateTouchControls } from './touch-controls.js';
 import { createGroundCover, updateGrassCulling } from './city-ground.js';
 import { updateElevators } from './city-buildings-downtown.js';
 import { updateTimesSquareSigns } from './city-times-square.js';
+import { initAudio, updateAudio } from './audio.js';
+import { initQuests, updateQuests } from './quests.js';
 
 let clock;
 
@@ -65,29 +71,30 @@ async function init() {
     { fn: createTrafficLights, label: 'Installing traffic lights...' },
     { fn: createMoneyPickups, label: 'Placing pickups...' },
     { fn: createGunStore, label: 'Opening stores...' },
+    { fn: initInventory, label: 'Setting up inventory...' },
     { fn: initHUD, label: 'Setting up HUD...' },
-    { fn: () => {
-      state.mergedMeshes = finalizeStaticMeshes();
+    { fn: initUI, label: 'Setting up UI...' },
+    { fn: () => initInteriors(scene, state), label: 'Building interiors...' },
+    { fn: () => initCityLife(scene, state), label: 'Adding city life...' },
+    { fn: initQuests, label: 'Setting up missions...' },
+    { fn: initAudio, label: 'Initializing audio...' },
+    { fn: async () => {
+      state.mergedMeshes = await finalizeStaticMeshes();
     }, label: 'Optimizing geometry...' },
-    { fn: () => {
+    { fn: async () => {
       const grid = new SpatialGrid();
       // Merged chunk meshes are NOT inserted — Three.js frustum culling
       // handles them fine since they're already chunked (~25 per material).
-      // Insert remaining individual building meshes (windowed, still in scene)
-      for (const m of state.buildingMeshes) {
-        if (m.parent) grid.insert(m, m.position.x, m.position.z);
-      }
-      // Insert NPCs
-      for (const npc of state.npcs) {
-        if (npc.mesh) grid.insert(npc.mesh, npc.x, npc.z);
-      }
-      // Insert traffic cars
-      for (const car of state.trafficCars) {
-        if (car.mesh) grid.insert(car.mesh, car.x, car.z);
-      }
-      // Insert gang NPCs
-      for (const gnpc of state.gangNpcs) {
-        if (gnpc.mesh) grid.insert(gnpc.mesh, gnpc.x, gnpc.z);
+      const allItems = [
+        ...state.buildingMeshes.filter(m => m.parent).map(m => ({ obj: m, x: m.position.x, z: m.position.z })),
+        ...state.npcs.filter(n => n.mesh).map(n => ({ obj: n.mesh, x: n.x, z: n.z })),
+        ...state.trafficCars.filter(c => c.mesh).map(c => ({ obj: c.mesh, x: c.x, z: c.z })),
+        ...state.gangNpcs.filter(g => g.mesh).map(g => ({ obj: g.mesh, x: g.x, z: g.z })),
+      ];
+      for (let i = 0; i < allItems.length; i++) {
+        const { obj, x, z } = allItems[i];
+        grid.insert(obj, x, z);
+        if (i % 100 === 99) await yieldFrame();
       }
       state.spatialGrid = grid;
     }, label: 'Building spatial grid...' },
@@ -127,14 +134,9 @@ async function init() {
     await renderer.compileAsync(scene, camera);
   }
 
-  // First render — shaders already compiled, should be fast
-  status.textContent = 'Starting engine...';
-  bar.style.width = Math.round(((steps.length + 1) / total) * 100) + '%';
-  await yieldFrame();
-  composer.render();
-
-  bar.style.width = '100%';
-  status.textContent = 'Ready!';
+  // ── Starting engine (1/3): wire systems & controls ─────────────────────
+  status.textContent = 'Starting engine... (1/3) wiring systems...';
+  bar.style.width = '96%';
   await yieldFrame();
 
   // Wire up triggerRagdoll for vehicle-damage.js (avoids circular import)
@@ -155,29 +157,67 @@ async function init() {
   });
 
   document.addEventListener('mousedown', e => {
-    if (e.button === 0 && document.pointerLockElement && !state.isInVehicle && !state.isDead) {
-      if (state.hasGun) handleShoot();
-      else handlePunch();
+    if (e.button === 0 && document.pointerLockElement && !state.isInVehicle && !state.isDead && !state.shopMenuOpen && !isPhoneOpen()) {
+      fireWeapon();
     }
   });
 
+  // Scroll wheel for weapon switching
+  document.addEventListener('wheel', e => {
+    if (!document.pointerLockElement || state.isDead || state.isInVehicle || state.shopMenuOpen) return;
+    cycleWeapon(e.deltaY > 0 ? 1 : -1);
+  });
+
   document.addEventListener('keydown', e => {
-    if (e.code === 'KeyF' && !state.isDead && !state.isInVehicle && state.gunStore && !state.hasGun) {
+    // Shop menu intercepts input
+    if (state.shopMenuOpen) {
+      if (handleShopInput(e.code)) {
+        e.preventDefault();
+        return;
+      }
+    }
+
+    // Weapon switching: 1-7 keys
+    if (!state.isDead && !state.isInVehicle && !state.shopMenuOpen && !isPhoneOpen()) {
+      const digitMatch = e.code.match(/^Digit([1-7])$/);
+      if (digitMatch) {
+        switchWeaponByNumber(parseInt(digitMatch[1]));
+        return;
+      }
+    }
+
+    // F key: open shop when near gun store
+    if (e.code === 'KeyF' && !state.isDead && !state.isInVehicle && state.gunStore) {
       const gs = state.gunStore;
       const dx = gs.x - state.player.x, dz = gs.z - state.player.z;
       if (dx * dx + dz * dz < 25) {
-        if (state.money >= 200) {
-          state.money -= 200;
-          state.hasGun = true;
-          document.getElementById('weapon').innerHTML = '&#128299; PISTOL';
-        }
+        if (state.shopMenuOpen) closeShopMenu();
+        else openShopMenu();
+        return;
       }
     }
+
+    if (e.code === 'KeyE' && !state.isDead && !isPhoneOpen()) handleVehicleToggle();
   });
 
-  document.addEventListener('keydown', e => {
-    if (e.code === 'KeyE' && !state.isDead) handleVehicleToggle();
-  });
+  // ── Starting engine (2/3): first render ────────────────────────────────
+  // Disable the expensive post-processing passes so this warmup render only
+  // compiles the basic pipeline shaders. Bloom + SMAA compile on the first
+  // game-loop frame instead, where the browser won't show a slow-script dialog.
+  status.textContent = 'Starting engine... (2/3) rendering first frame...';
+  bar.style.width = '98%';
+  await yieldFrame();
+  state.bloomPass.enabled = false;
+  state.smaaPass.enabled = false;
+  composer.render();
+  state.bloomPass.enabled = true;
+  state.smaaPass.enabled = true;
+  await yieldFrame();
+
+  // ── Starting engine (3/3): launch ──────────────────────────────────────
+  status.textContent = 'Starting engine... (3/3) launching...';
+  bar.style.width = '100%';
+  await yieldFrame();
 
   // Switch from loading screen to "Click to Play"
   document.getElementById('loading-container').style.display = 'none';
@@ -208,8 +248,9 @@ async function init() {
   }
 
   // ── Register all systems ──────────────────────────────────────────────
-  // Priority 0: Player movement
+  // Priority 0: Player movement (disabled while phone is open)
   registerSystem('playerMovement', (dt) => {
+    if (isPhoneOpen()) return;
     if (state.isInVehicle) {
       updateVehicle(dt);
       checkPlayerCarNpcCollision();
@@ -225,6 +266,7 @@ async function init() {
   registerSystem('vehicleCollision', (dt) => checkVehiclePlayerCollision());
   registerSystem('fallingLights', (dt) => updateFallingLights(dt));
   registerSystem('npcRagdolls', (dt) => updateNpcRagdolls(dt));
+  registerSystem('punchParticles', (dt) => updatePunchParticles(dt));
   registerSystem('explosions', (dt) => updateExplosions(dt));
 
   // Priority 2: Camera & game state
@@ -232,10 +274,14 @@ async function init() {
   registerSystem('death', (dt) => updateDeath(dt));
   registerSystem('wanted', (dt) => updateWanted(dt));
   registerSystem('moneyPickups', (dt) => updateMoneyPickups(dt));
+  registerSystem('inventory', (dt) => updateInventory(dt));
+  registerSystem('interiors', (dt) => updateInteriors(dt));
+  registerSystem('cityLife', (dt) => updateCityLife(state, dt));
   registerSystem('dayNight', (dt) => updateDayNight(dt));
   registerSystem('clouds', (dt) => updateClouds(dt));
   registerSystem('elevators', (dt) => updateElevators(dt));
   registerSystem('timesSquareSigns', (dt) => updateTimesSquareSigns(dt));
+  registerSystem('quests', (dt) => updateQuests(dt));
 
   // Priority 3: AI systems (every 2 frames on desktop, every frame on mobile to avoid stutter)
   const aiInterval = state.isMobile ? 1 : 2;
@@ -256,6 +302,12 @@ async function init() {
         if (gnpc.mesh) state.spatialGrid.move(gnpc.mesh, gnpc.x, gnpc.z);
       }
       state.spatialGrid.update(camera);
+      // Ensure the driven vehicle is always visible (carjacked cars leave
+      // the trafficCars array but their mesh stays in the spatial grid at
+      // the old cell, so the grid culls them when you drive away)
+      if (state.isInVehicle && state.currentVehicle && state.currentVehicle.mesh) {
+        state.currentVehicle.mesh.visible = true;
+      }
     }
   }, 2);
 
@@ -276,11 +328,15 @@ async function init() {
   registerSystem('tireSmoke', tireSmokeSystem);
   registerSystem('rain', (dt) => updateRain(dt));
 
-  // Priority 7: HUD
+  // Priority 7: Audio
+  registerSystem('audio', (dt) => updateAudio(dt));
+
+  // Priority 8: HUD & UI
   registerSystem('hud', () => updateHUD());
   registerSystem('minimap', () => updateMinimap(), 3);
+  registerSystem('ui', (dt) => updateUI(dt));
 
-  // Priority 8: Touch controls (mobile only)
+  // Priority 9: Touch controls (mobile only)
   if (state.isMobile) {
     registerSystem('touchControls', () => updateTouchControls());
   }
@@ -289,7 +345,7 @@ async function init() {
 }
 
 function gameLoop() {
-  requestAnimationFrame(gameLoop);
+  state.rafId = requestAnimationFrame(gameLoop);
 
   let dt = clock.getDelta();
   if (dt > 0.05) dt = 0.05;

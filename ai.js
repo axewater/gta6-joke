@@ -8,6 +8,7 @@ import { createPoliceCar, createTank } from './vehicles.js';
 import { randomSidewalkPos } from './city.js';
 import { launchNpcRagdoll } from './npc-ragdoll.js';
 import { policeBulletPool, gangBulletPool, tankShellPool } from './object-pool.js';
+import { applyPlayerDamage } from './inventory.js';
 
 let nextTankId = 0;
 
@@ -24,6 +25,8 @@ export function updateNPCs(dt) {
         npc.alive = true;
         npc.aggressive = false;
         npc.isSitting = false;
+        npc.hp = 100;
+        npc.flinch = null;
         npc.mesh.visible = true;
         npc.mesh.rotation.x = 0;
         npc.mesh.rotation.z = 0;
@@ -75,11 +78,11 @@ export function updateNPCs(dt) {
         npc.x = c.x; npc.z = c.z;
         npc.mesh.rotation.y = Math.atan2(dx, dz);
       } else if (!state.isInVehicle && !state.ragdoll.active) {
-        state.health -= 8 * dt;
+        applyPlayerDamage(8 * dt);
       }
     } else {
-      const fx = -Math.sin(npc.direction) * npc.speed * dt;
-      const fz = -Math.cos(npc.direction) * npc.speed * dt;
+      const fx = Math.sin(npc.direction) * npc.speed * dt;
+      const fz = Math.cos(npc.direction) * npc.speed * dt;
       npc.x += fx; npc.z += fz;
       npc.waypointDist += npc.speed * dt;
 
@@ -129,6 +132,20 @@ export function updateNPCs(dt) {
     }
 
     npc.mesh.position.set(npc.x, 0, npc.z);
+
+    // ── Flinch animation (from punch hit) ─────────────────────────────
+    if (npc.flinch && npc.flinch.timer > 0) {
+      npc.flinch.timer -= dt;
+      const t = npc.flinch.timer / 0.25; // normalized 1→0
+      // Recoil: tilt body away from hit direction
+      npc.mesh.rotation.x = t * 0.3;
+      npc.mesh.rotation.z = t * (npc.flinch.dirX > 0 ? -0.15 : 0.15);
+      continue; // skip walk animation during flinch
+    } else if (npc.flinch) {
+      npc.mesh.rotation.x = 0;
+      npc.mesh.rotation.z = 0;
+      npc.flinch = null;
+    }
 
     npc.legPhase += dt * npc.speed * 2;
     const swing = Math.sin(npc.legPhase) * 0.4;
@@ -326,6 +343,7 @@ export function updateTanks(dt) {
         tankShellPool.release(shells[i].mesh);
         shells[i] = shells[shells.length - 1];
         shells.pop();
+        i++; // re-check swapped-in element
       }
     }
     scene.remove(removed.mesh);
@@ -390,7 +408,13 @@ export function updatePoliceOfficers(dt) {
     state.policeOfficers.push(createPoliceOfficer(bx, bz));
   }
   while (state.policeOfficers.length > maxOfficers) {
-    const cop = state.policeOfficers.pop();
+    // Find last non-decorative cop to remove
+    let idx = -1;
+    for (let i = state.policeOfficers.length - 1; i >= 0; i--) {
+      if (!state.policeOfficers[i].isDecorative) { idx = i; break; }
+    }
+    if (idx === -1) break; // only decorative cops left
+    const cop = state.policeOfficers.splice(idx, 1)[0];
     scene.remove(cop.mesh);
   }
 
@@ -426,7 +450,7 @@ export function updatePoliceOfficers(dt) {
       cop.rightLeg.rotation.x = 0;
       if (cop.leftArm) { cop.leftArm.rotation.x = 0; cop.rightArm.rotation.x = 0; }
       if (!state.isInVehicle && !state.ragdoll.active) {
-        state.health -= 10 * dt;
+        applyPlayerDamage(10 * dt);
       }
     }
 
@@ -492,6 +516,8 @@ export function updateGangNPCs(dt) {
       gnpc.respawnTimer -= dt;
       if (gnpc.respawnTimer <= 0) {
         gnpc.dead = false;
+        gnpc.hp = 100;
+        gnpc.flinch = null;
         gnpc.mesh.visible = true;
         gnpc.mesh.rotation.x = 0;
         gnpc.mesh.rotation.z = 0;
@@ -522,7 +548,7 @@ export function updateGangNPCs(dt) {
         gnpc.x = c.x; gnpc.z = c.z;
         gnpc.mesh.rotation.y = Math.atan2(dx, dz);
       } else if (!state.isInVehicle && !state.ragdoll.active && !state.isDead) {
-        state.health -= 12 * dt;
+        applyPlayerDamage(12 * dt);
       }
 
       // Shoot at player
@@ -541,8 +567,8 @@ export function updateGangNPCs(dt) {
       }
     } else {
       // Patrol within zone
-      const fx = -Math.sin(gnpc.patrolDir) * gnpc.speed * 0.5 * dt;
-      const fz = -Math.cos(gnpc.patrolDir) * gnpc.speed * 0.5 * dt;
+      const fx = Math.sin(gnpc.patrolDir) * gnpc.speed * 0.5 * dt;
+      const fz = Math.cos(gnpc.patrolDir) * gnpc.speed * 0.5 * dt;
       gnpc.x += fx; gnpc.z += fz;
       gnpc.patrolDist += gnpc.speed * 0.5 * dt;
 
@@ -592,6 +618,19 @@ export function updateGangNPCs(dt) {
     // Clamp Z to prevent beach
     gnpc.z = Math.min(gnpc.z, HALF_CITY - 2);
     gnpc.mesh.position.set(gnpc.x, 0, gnpc.z);
+
+    // ── Flinch animation (from punch hit) ─────────────────────────────
+    if (gnpc.flinch && gnpc.flinch.timer > 0) {
+      gnpc.flinch.timer -= dt;
+      const t = gnpc.flinch.timer / 0.25;
+      gnpc.mesh.rotation.x = t * 0.3;
+      gnpc.mesh.rotation.z = t * (gnpc.flinch.dirX > 0 ? -0.15 : 0.15);
+      continue;
+    } else if (gnpc.flinch) {
+      gnpc.mesh.rotation.x = 0;
+      gnpc.mesh.rotation.z = 0;
+      gnpc.flinch = null;
+    }
 
     // Leg + arm animation
     gnpc.legPhase += dt * gnpc.speed * 2;

@@ -31,8 +31,11 @@ function chunkKey(x, z) {
   return `${cx},${cz}`;
 }
 
-export function finalizeStaticMeshes() {
+const yieldFrame = () => new Promise(r => requestAnimationFrame(r));
+
+export async function finalizeStaticMeshes() {
   const merged = [];
+  let chunkCount = 0;
 
   for (const [material, matBuckets] of buckets) {
     for (const [, geometries] of matBuckets) {
@@ -53,15 +56,19 @@ export function finalizeStaticMeshes() {
       m.receiveShadow = true;
       scene.add(m);
       merged.push(m);
+
+      if (++chunkCount % 8 === 0) await yieldFrame();
     }
   }
 
   // Remove originals from scene, track affected parents
   const affectedParents = new Set();
-  for (const mesh of originals) {
+  for (let i = 0; i < originals.length; i++) {
+    const mesh = originals[i];
     if (mesh.parent && mesh.parent !== scene) affectedParents.add(mesh.parent);
     if (mesh.parent) mesh.parent.remove(mesh);
     mesh.geometry.dispose();
+    if (i % 200 === 0) await yieldFrame();
   }
 
   // Remove groups left empty after merging their children

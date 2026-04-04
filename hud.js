@@ -1,9 +1,49 @@
+import * as THREE from 'three';
 import { state } from './state.js';
+import { camera } from './renderer.js';
+import { drawQuestMinimap } from './quests.js';
+import { getCurrentWeapon, WEAPON_DEFS } from './inventory.js';
 
 let minimapCtx;
+let armorBarEl = null;
+let armorLabelEl = null;
+let npcHealthBarEl = null;
+let npcHealthFillEl = null;
 
 export function initHUD() {
   minimapCtx = document.getElementById('minimap').getContext('2d');
+
+  // Create armor bar (positioned above health bar)
+  const hud = document.getElementById('hud');
+  if (hud && !document.getElementById('armor-bar-container')) {
+    armorLabelEl = document.createElement('div');
+    armorLabelEl.id = 'armor-label';
+    armorLabelEl.style.cssText = 'position:absolute;bottom:78px;left:20px;color:#4488ff;font-size:14px;font-family:Arial,sans-serif;text-shadow:1px 1px 2px #000;display:none;';
+    armorLabelEl.textContent = 'ARMOR';
+    hud.appendChild(armorLabelEl);
+
+    const armorContainer = document.createElement('div');
+    armorContainer.id = 'armor-bar-container';
+    armorContainer.style.cssText = 'position:absolute;bottom:64px;left:20px;width:200px;height:10px;background:rgba(0,0,0,0.6);border:2px solid rgba(68,136,255,0.3);border-radius:3px;display:none;';
+
+    armorBarEl = document.createElement('div');
+    armorBarEl.id = 'armor-bar';
+    armorBarEl.style.cssText = 'width:0%;height:100%;background:#4488ff;border-radius:2px;transition:width 0.3s;';
+    armorContainer.appendChild(armorBarEl);
+    hud.appendChild(armorContainer);
+  }
+
+  // Create NPC health bar (floating above target)
+  if (hud && !document.getElementById('npc-health-bar')) {
+    npcHealthBarEl = document.createElement('div');
+    npcHealthBarEl.id = 'npc-health-bar';
+    npcHealthBarEl.style.cssText = 'position:absolute;width:60px;height:6px;background:rgba(0,0,0,0.7);border:1px solid rgba(255,255,255,0.3);border-radius:3px;display:none;pointer-events:none;transform:translateX(-50%);z-index:100;';
+
+    npcHealthFillEl = document.createElement('div');
+    npcHealthFillEl.style.cssText = 'width:100%;height:100%;background:#e53935;border-radius:2px;transition:width 0.15s,background-color 0.15s;';
+    npcHealthBarEl.appendChild(npcHealthFillEl);
+    hud.appendChild(npcHealthBarEl);
+  }
 }
 
 export function updateHUD() {
@@ -15,13 +55,26 @@ export function updateHUD() {
     displayHealth = state.currentVehicle.health;
     if (label) label.textContent = 'CAR';
   } else {
-    displayHealth = state.health;
+    displayHealth = (state.health / (state.maxHealth || 100)) * 100;
     if (label) label.textContent = 'HP';
   }
   bar.style.width = Math.max(0, displayHealth) + '%';
   if (displayHealth > 60) bar.style.backgroundColor = '#4caf50';
   else if (displayHealth > 30) bar.style.backgroundColor = '#ff9800';
   else bar.style.backgroundColor = '#f44336';
+
+  // Armor bar
+  const armorContainer = document.getElementById('armor-bar-container');
+  if (armorContainer && armorBarEl) {
+    if (state.armor > 0) {
+      armorContainer.style.display = 'block';
+      if (armorLabelEl) armorLabelEl.style.display = 'block';
+      armorBarEl.style.width = Math.max(0, (state.maxArmor ? (state.armor / state.maxArmor) * 100 : 0)) + '%';
+    } else {
+      armorContainer.style.display = 'none';
+      if (armorLabelEl) armorLabelEl.style.display = 'none';
+    }
+  }
 
   // Wanted stars
   document.querySelectorAll('#wanted-stars .star').forEach((s, i) => {
@@ -38,19 +91,65 @@ export function updateHUD() {
   document.getElementById('game-clock').textContent =
     String(hours).padStart(2, '0') + ':' + String(minutes).padStart(2, '0');
 
-  // Weapon
-  if (state.hasGun) {
-    document.getElementById('weapon').innerHTML = '&#128299; PISTOL';
+  // Weapon display with ammo
+  const weaponEl = document.getElementById('weapon');
+  if (state.inventory && state.inventory.length > 0) {
+    const weapon = getCurrentWeapon();
+    const def = WEAPON_DEFS[weapon.type];
+    if (def) {
+      let txt = def.icon + ' ' + def.name;
+      if (def.type !== 'melee' && weapon.ammo !== Infinity) {
+        txt += ' [' + weapon.ammo + '/' + weapon.maxAmmo + ']';
+      }
+      weaponEl.innerHTML = txt;
+    }
   }
 
-  // Gun store prompt
-  if (state.gunStore && !state.hasGun && !state.isInVehicle) {
+  // Gun store prompt (shows when near store but shop is closed)
+  if (state.gunStore && !state.isInVehicle && !state.shopMenuOpen) {
     const gs = state.gunStore;
     const dx = gs.x - state.player.x, dz = gs.z - state.player.z;
     if (dx * dx + dz * dz < 25) {
-      document.getElementById('weapon').innerHTML = state.money >= 200
-        ? (state.isMobile ? '&#128176; Tap $ to buy PISTOL ($200)' : '&#128176; Press F to buy PISTOL ($200)')
-        : '&#128176; PISTOL — $200 (not enough money)';
+      weaponEl.innerHTML = state.isMobile
+        ? '\uD83D\uDCB0 Tap $ to open SHOP'
+        : '\uD83D\uDCB0 Press F to open SHOP';
+    }
+  }
+
+  // ── NPC Health Bar (floating above combat target) ────────────────────
+  if (npcHealthBarEl) {
+    const target = state.combatTarget;
+    const showBar = target && target.alive !== false && (target.hp ?? 100) > 0 &&
+      target.lastHitTime && (state.elapsedTime - target.lastHitTime) < 4;
+
+    if (showBar && camera) {
+      const worldPos = new THREE.Vector3(target.x, 2.4, target.z);
+      worldPos.project(camera);
+
+      // Check if in front of camera
+      if (worldPos.z < 1) {
+        const hw = window.innerWidth / 2;
+        const hh = window.innerHeight / 2;
+        const sx = worldPos.x * hw + hw;
+        const sy = -worldPos.y * hh + hh;
+
+        npcHealthBarEl.style.display = 'block';
+        npcHealthBarEl.style.left = sx + 'px';
+        npcHealthBarEl.style.top = sy + 'px';
+
+        const pct = Math.max(0, (target.hp / 100) * 100);
+        npcHealthFillEl.style.width = pct + '%';
+        if (pct > 60) npcHealthFillEl.style.backgroundColor = '#4caf50';
+        else if (pct > 30) npcHealthFillEl.style.backgroundColor = '#ff9800';
+        else npcHealthFillEl.style.backgroundColor = '#e53935';
+      } else {
+        npcHealthBarEl.style.display = 'none';
+      }
+    } else {
+      npcHealthBarEl.style.display = 'none';
+      if (target && target.lastHitTime && (state.elapsedTime - target.lastHitTime) >= 4) {
+        state.combatTarget = null;
+      }
     }
   }
 
@@ -75,8 +174,8 @@ export function updateMinimap() {
   ctx.fillStyle = 'rgba(20, 25, 20, 0.85)';
   ctx.fillRect(0, 0, size, size);
 
-  const px = state.isInVehicle ? state.currentVehicle.x : state.player.x;
-  const pz = state.isInVehicle ? state.currentVehicle.z : state.player.z;
+  const px = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.x : state.player.x;
+  const pz = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.z : state.player.z;
   const rot = state.camera.theta;
 
   ctx.save();
@@ -184,6 +283,9 @@ export function updateMinimap() {
   }
 
   ctx.restore();
+
+  // Quest markers on minimap (has its own save/restore)
+  drawQuestMinimap(ctx, size, viewRadius, px, pz, rot);
 
   ctx.fillStyle = '#ffffff';
   ctx.beginPath(); ctx.arc(size / 2, size / 2, 4, 0, Math.PI * 2); ctx.fill();

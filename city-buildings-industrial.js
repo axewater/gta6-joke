@@ -165,7 +165,7 @@ export function createPark(blockCenterX, blockCenterZ) {
   // Diagonal path
   const path3 = new THREE.Mesh(new THREE.PlaneGeometry(BLOCK * 0.9, 2.5), pathMat);
   path3.rotation.x = -Math.PI / 2;
-  path3.rotation.z = Math.PI / 4;
+  path3.rotation.y = Math.PI / 4;
   path3.position.set(blockCenterX, 0.07, blockCenterZ);
   scene.add(path3);
   registerStaticMesh(path3, pathMat);

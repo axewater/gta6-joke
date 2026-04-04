@@ -1,5 +1,6 @@
 import { state } from './state.js';
 import { RAGDOLL_KILL_SPEED } from './constants.js';
+import { applyPlayerDamage } from './inventory.js';
 
 // ── AABB Building Collision ─────────────────────────────────────────────
 export function collideAABB(x, z, halfW, halfD, skipRamps = false) {
@@ -37,7 +38,7 @@ export function triggerRagdoll(vx, vy, vz, lethal) {
   if (state.ragdoll.lethal) {
     state.health = 0;
   } else {
-    state.health -= Math.min(80, speed * 3);
+    applyPlayerDamage(Math.min(80, speed * 3));
   }
 
   // Camera shake

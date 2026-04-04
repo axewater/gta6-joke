@@ -1,5 +1,6 @@
 import { state } from './state.js';
-import { handleVehicleToggle, handlePunch, handleShoot } from './player.js';
+import { handleVehicleToggle } from './player.js';
+import { fireWeapon } from './inventory.js';
 
 let cameraTouchId = null;
 let lastTouchX = 0;
@@ -26,8 +27,8 @@ export function initTouchControls() {
   const buyBtn = document.getElementById('touch-btn-buy');
 
   // Show touch UI
-  joystickZone.style.display = 'block';
-  buttonsContainer.style.display = 'block';
+  if (joystickZone) joystickZone.style.display = 'block';
+  if (buttonsContainer) buttonsContainer.style.display = 'block';
 
   // Move minimap to middle-right so it doesn't overlap action buttons
   const minimapContainer = document.getElementById('minimap-container');
@@ -38,7 +39,11 @@ export function initTouchControls() {
   }
 
   // Track control elements for camera touch filtering
-  controlElements.push(joystickZone, shootBtn, jumpBtn, vehicleBtn, buyBtn);
+  [joystickZone, shootBtn, jumpBtn, vehicleBtn, buyBtn].forEach(el => {
+    if (el) controlElements.push(el);
+  });
+
+  if (!joystickZone) return;
 
   // ── Virtual Joystick ──────────────────────────────────────────────────
   const joystick = nipplejs.create({
@@ -73,6 +78,7 @@ export function initTouchControls() {
 
   // ── Camera Touch (swipe anywhere) ─────────────────────────────────────
   const canvas = document.getElementById('gameCanvas');
+  if (!canvas) return;
 
   canvas.addEventListener('touchstart', (e) => {
     for (const touch of e.changedTouches) {
@@ -109,11 +115,12 @@ export function initTouchControls() {
   }, { passive: false });
 
   // ── Action Buttons ────────────────────────────────────────────────────
+  if (!shootBtn || !jumpBtn || !vehicleBtn || !buyBtn) return;
+
   shootBtn.addEventListener('touchstart', (e) => {
     e.preventDefault();
     if (state.isInVehicle || state.isDead) return;
-    if (state.hasGun) handleShoot();
-    else handlePunch();
+    fireWeapon();
   }, { passive: false });
 
   jumpBtn.addEventListener('touchstart', (e) => {
@@ -149,6 +156,7 @@ export function updateTouchControls() {
 
   const buyBtn = document.getElementById('touch-btn-buy');
   const shootBtn = document.getElementById('touch-btn-shoot');
+  if (!shootBtn || !buyBtn) return;
 
   // Update shoot button icon based on weapon
   shootBtn.innerHTML = state.hasGun ? '&#128299;' : '&#9994;';

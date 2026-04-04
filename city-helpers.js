@@ -322,16 +322,22 @@ export function addNeonSign(cx, cz, w, d, height, bounds, chance) {
 }
 
 export function randomSidewalkPos() {
-  const roadIdx = Math.floor(Math.random() * (GRID + 1));
+  // Pick a road line (perpendicular) and a block segment (parallel).
+  // The along-road coordinate is clamped within the block so objects
+  // never land in road crossings.
+  const roadIdx  = Math.floor(Math.random() * (GRID + 1));
+  const blockIdx = Math.floor(Math.random() * GRID);
   const horizontal = Math.random() > 0.5;
-  let x, z;
-  if (horizontal) {
-    z = -HALF_CITY + roadIdx * CELL + (Math.random() > 0.5 ? 1 : -1) * (ROAD / 2 + 1);
-    x = -HALF_CITY + Math.random() * CITY_SIZE;
-  } else {
-    x = -HALF_CITY + roadIdx * CELL + (Math.random() > 0.5 ? 1 : -1) * (ROAD / 2 + 1);
-    z = -HALF_CITY + Math.random() * CITY_SIZE;
-  }
-  z = Math.min(z, HALF_CITY - 2);
+
+  const roadLine  = -HALF_CITY + roadIdx  * CELL;
+  const blockLine = -HALF_CITY + blockIdx * CELL;
+
+  // 1.5 units clear of road edge on the perpendicular axis
+  const perp  = roadLine  + (Math.random() > 0.5 ? 1 : -1) * (ROAD / 2 + 1.5);
+  // Within the block on the parallel axis (2 units clear of each crossing)
+  const along = blockLine + ROAD / 2 + 2 + Math.random() * (BLOCK - 4);
+
+  const x = Math.min(horizontal ? along : perp, HALF_CITY - 2);
+  const z = Math.min(horizontal ? perp  : along, HALF_CITY - 2);
   return { x, z };
 }

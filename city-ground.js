@@ -579,7 +579,7 @@ function createGravelAndIndustrial() {
         const mat = Math.random() > 0.5 ? dirtMat : gravelMat;
         const patch = new THREE.Mesh(geo, mat);
         patch.rotation.x = -Math.PI / 2;
-        patch.rotation.z = Math.random() * Math.PI;
+        patch.rotation.y = Math.random() * Math.PI;
         patch.position.set(pos.x, 0.05, pos.z);
         scene.add(patch);
         registerStaticMesh(patch, mat);
@@ -825,11 +825,18 @@ export function updateGrassCulling() {
 
 // ── Public API ─────────────────────────────────────────────────────────
 
-export function createGroundCover() {
+const yieldFrame = () => new Promise(r => requestAnimationFrame(r));
+
+export async function createGroundCover() {
   createGrassTufts();
+  await yieldFrame();
   createRocksAndPebbles();
+  await yieldFrame();
   createFlowersAndGardens();
+  await yieldFrame();
   createSidewalkWeeds();
+  await yieldFrame();
   createGravelAndIndustrial();
+  await yieldFrame();
   createBuildingLandscaping();
 }

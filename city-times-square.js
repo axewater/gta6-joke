@@ -350,6 +350,7 @@ export async function createTimesSquare() {
 
       const officer = createPoliceOfficer(px, pz);
       officer.speed = 0;  // Stand still until player gets wanted
+      officer.isDecorative = true;
       state.policeOfficers.push(officer);
     }
 
@@ -366,6 +367,7 @@ export function updateTimesSquareSigns(dt) {
     for (const s of state.scrollingSigns) {
       s.texture.offset.x += s.speed * dt;
       if (s.texture.offset.x > 1) s.texture.offset.x -= 1;
+      if (s.texture.offset.x < 0) s.texture.offset.x += 1;
     }
   }
   // Flash signs by oscillating emissive intensity

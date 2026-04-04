@@ -130,7 +130,7 @@ export function createOceanAndBeach() {
   scene.add(floorPlane);
 }
 
-export function createPalmTrees() {
+export async function createPalmTrees() {
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x8B6914, roughness: 0.9 });
   const canopyMat = new THREE.MeshStandardMaterial({ color: 0x228B22, roughness: 0.8 });
 
@@ -205,6 +205,8 @@ export function createPalmTrees() {
     pushAABB(px, pz, 1, 1, trunkH);
   }
 
+  let treeCount = 0;
+
   // Trees along horizontal roads
   for (let i = 0; i <= GRID; i++) {
     const z = -HALF_CITY + i * CELL;
@@ -214,6 +216,7 @@ export function createPalmTrees() {
       const pz = z + side * (ROAD / 2 + 1.5);
       const px = x + (Math.random() - 0.5) * 3;
       placeTree(px, pz);
+      if (++treeCount % 50 === 0) await yieldFrame();
     }
   }
 
@@ -226,6 +229,7 @@ export function createPalmTrees() {
       const px = x + side * (ROAD / 2 + 1.5);
       const pz = z + (Math.random() - 0.5) * 3;
       placeTree(px, pz);
+      if (++treeCount % 50 === 0) await yieldFrame();
     }
   }
 }

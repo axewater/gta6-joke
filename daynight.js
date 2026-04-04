@@ -3,6 +3,22 @@ import { scene } from './renderer.js';
 import { state } from './state.js';
 import { BLOOM_STRENGTH_DAY, BLOOM_STRENGTH_NIGHT, CITY_SIZE, WORLD_SCALE } from './constants.js';
 
+// Reusable Color objects to avoid per-frame allocations
+const _nightColor = new THREE.Color(0x05030f);
+const _sunsetColor = new THREE.Color(0xFFA062);
+const _dayColor = new THREE.Color(0x87ceeb);
+const _nightZenith = new THREE.Color(0x020108);
+const _sunsetZenith = new THREE.Color(0x6B3A7A);
+const _dayZenith = new THREE.Color(0x1a4a8a);
+const _tmpSkyColor = new THREE.Color();
+const _tmpZenithColor = new THREE.Color();
+const _tmpSunNorm = new THREE.Vector3();
+const _cloudNight = new THREE.Color(0x1a1a2a);
+const _cloudSunset = new THREE.Color(0xFFAA77);
+const _cloudDay = new THREE.Color(0xFFEEDD);
+const _tmpCloudColor = new THREE.Color();
+const _windowGlowColor = new THREE.Color(0xFFCC66);
+
 export function updateDayNight(dt) {
   // 60 real seconds = 1 game day
   state.gameTime += dt / 60;
@@ -17,27 +33,23 @@ export function updateDayNight(dt) {
   state.sun.position.set(sunXZ, Math.max(sunY, -20), 80 * WORLD_SCALE);
   state.sun.intensity = Math.max(0, Math.min(1.5, sunY / (60 * WORLD_SCALE)));
 
-  const nightColor = new THREE.Color(0x05030f);
-  const sunsetColor = new THREE.Color(0xFFA062);
-  const dayColor = new THREE.Color(0x87ceeb);
-
   let skyColor;
   if (t < 0.2 || t > 0.8) {
-    skyColor = nightColor.clone();
+    skyColor = _tmpSkyColor.copy(_nightColor);
   } else if (t < 0.3) {
     const f = (t - 0.2) / 0.1;
-    skyColor = nightColor.clone().lerp(sunsetColor, f);
+    skyColor = _tmpSkyColor.copy(_nightColor).lerp(_sunsetColor, f);
   } else if (t < 0.4) {
     const f = (t - 0.3) / 0.1;
-    skyColor = sunsetColor.clone().lerp(dayColor, f);
+    skyColor = _tmpSkyColor.copy(_sunsetColor).lerp(_dayColor, f);
   } else if (t < 0.6) {
-    skyColor = dayColor.clone();
+    skyColor = _tmpSkyColor.copy(_dayColor);
   } else if (t < 0.7) {
     const f = (t - 0.6) / 0.1;
-    skyColor = dayColor.clone().lerp(sunsetColor, f);
+    skyColor = _tmpSkyColor.copy(_dayColor).lerp(_sunsetColor, f);
   } else {
     const f = (t - 0.7) / 0.1;
-    skyColor = sunsetColor.clone().lerp(nightColor, f);
+    skyColor = _tmpSkyColor.copy(_sunsetColor).lerp(_nightColor, f);
   }
 
   scene.fog.color = skyColor;
@@ -54,27 +66,23 @@ export function updateDayNight(dt) {
   if (state.skyDomeMaterial) {
     state.skyDomeMaterial.uniforms.horizonColor.value.copy(skyColor);
 
-    const nightZenith = new THREE.Color(0x020108);
-    const sunsetZenith = new THREE.Color(0x6B3A7A);
-    const dayZenith = new THREE.Color(0x1a4a8a);
-
     let zenithColor;
     if (t < 0.2 || t > 0.8) {
-      zenithColor = nightZenith;
+      zenithColor = _tmpZenithColor.copy(_nightZenith);
     } else if (t < 0.3) {
       const f = (t - 0.2) / 0.1;
-      zenithColor = nightZenith.clone().lerp(sunsetZenith, f);
+      zenithColor = _tmpZenithColor.copy(_nightZenith).lerp(_sunsetZenith, f);
     } else if (t < 0.4) {
       const f = (t - 0.3) / 0.1;
-      zenithColor = sunsetZenith.clone().lerp(dayZenith, f);
+      zenithColor = _tmpZenithColor.copy(_sunsetZenith).lerp(_dayZenith, f);
     } else if (t < 0.6) {
-      zenithColor = dayZenith.clone();
+      zenithColor = _tmpZenithColor.copy(_dayZenith);
     } else if (t < 0.7) {
       const f = (t - 0.6) / 0.1;
-      zenithColor = dayZenith.clone().lerp(sunsetZenith, f);
+      zenithColor = _tmpZenithColor.copy(_dayZenith).lerp(_sunsetZenith, f);
     } else {
       const f = (t - 0.7) / 0.1;
-      zenithColor = sunsetZenith.clone().lerp(nightZenith, f);
+      zenithColor = _tmpZenithColor.copy(_sunsetZenith).lerp(_nightZenith, f);
     }
 
     state.skyDomeMaterial.uniforms.zenithColor.value.copy(zenithColor);
@@ -88,15 +96,15 @@ export function updateDayNight(dt) {
 
   // ── Sun Mesh ──────────────────────────────────────────────────────────
   if (state.sunMesh) {
-    const sunNorm = state.sun.position.clone().normalize();
-    state.sunMesh.position.copy(sunNorm).multiplyScalar(400 * WORLD_SCALE);
+    _tmpSunNorm.copy(state.sun.position).normalize();
+    state.sunMesh.position.copy(_tmpSunNorm).multiplyScalar(400 * WORLD_SCALE);
     state.sunMesh.visible = state.sun.intensity > 0.1;
   }
 
   // ── Moon Mesh ─────────────────────────────────────────────────────────
   if (state.moonMesh) {
-    const sunNorm = state.sun.position.clone().normalize();
-    state.moonMesh.position.copy(sunNorm).multiplyScalar(-400 * WORLD_SCALE);
+    _tmpSunNorm.copy(state.sun.position).normalize();
+    state.moonMesh.position.copy(_tmpSunNorm).multiplyScalar(-400 * WORLD_SCALE);
     state.moonMesh.visible = isNight;
   }
 
@@ -128,8 +136,8 @@ export function updateDayNight(dt) {
   // ── Ocean Water ───────────────────────────────────────────────────────
   if (state.oceanMaterial) {
     state.oceanMaterial.uniforms.skyColor.value.copy(skyColor);
-    const sunNorm = state.sun.position.clone().normalize();
-    state.oceanMaterial.uniforms.sunDirection.value.copy(sunNorm);
+    _tmpSunNorm.copy(state.sun.position).normalize();
+    state.oceanMaterial.uniforms.sunDirection.value.copy(_tmpSunNorm);
   }
 
   // ── Ambient ───────────────────────────────────────────────────────────
@@ -167,6 +175,10 @@ export function updateDayNight(dt) {
     if (Array.isArray(mesh.material)) {
       for (const mat of mesh.material) {
         if (mat.emissiveIntensity !== undefined) {
+          // Ensure emissive color is warm yellow, not black (black * intensity = black)
+          if (mat.emissive && mat.emissive.r === 0 && mat.emissive.g === 0 && mat.emissive.b === 0) {
+            mat.emissive.copy(_windowGlowColor);
+          }
           mat.emissiveIntensity += (glowTarget - mat.emissiveIntensity) * dt;
         }
       }
@@ -180,11 +192,11 @@ export function updateClouds(dt) {
 
   let cloudColor;
   if (isNight) {
-    cloudColor = new THREE.Color(0x1a1a2a);
+    cloudColor = _tmpCloudColor.copy(_cloudNight);
   } else if (t < 0.3 || t > 0.7) {
-    cloudColor = new THREE.Color(0xFFAA77);
+    cloudColor = _tmpCloudColor.copy(_cloudSunset);
   } else {
-    cloudColor = new THREE.Color(0xFFEEDD);
+    cloudColor = _tmpCloudColor.copy(_cloudDay);
   }
 
   for (const cloud of state.clouds) {

@@ -4,6 +4,7 @@ import { NPC_RAGDOLL_LAUNCH_MULT, NPC_RAGDOLL_DURATION } from './constants.js';
 
 // ── Launch NPC Ragdoll ──────────────────────────────────────────────────
 export function launchNpcRagdoll(npc, carSpeed, carRotation) {
+  if (!npc || !npc.mesh) return;
   npc.alive = false;
   npc.mesh.visible = true;
 
@@ -69,6 +70,19 @@ export function updateNpcRagdolls(dt) {
       npc.mesh.visible = false;
       npc.mesh.rotation.set(0, 0, 0);
       npc.respawnTimer = 15;
+    }
+  }
+
+  // Gang NPCs
+  for (const gnpc of state.gangNpcs) {
+    if (!gnpc.ragdoll || !gnpc.ragdoll.active) continue;
+    stepRagdoll(gnpc, dt, GRAVITY);
+
+    if (gnpc.ragdoll.timer <= 0) {
+      gnpc.ragdoll.active = false;
+      gnpc.mesh.visible = false;
+      gnpc.mesh.rotation.set(0, 0, 0);
+      gnpc.respawnTimer = 15;
     }
   }
 

@@ -497,7 +497,8 @@ export function createPlayerBody(shirtColor, pantsColor, castShadow = true) {
     bodyGroup,
     neckPivot,
     rightHand: rHand,
-    rightForearm: rForearm
+    rightForearm: rForearm,
+    leftForearm: lForearm
   };
 }
 
@@ -534,6 +535,7 @@ export function createPlayer() {
     bodyGroup: body.bodyGroup,
     rightHand: body.rightHand,
     rightForearm: body.rightForearm,
+    leftForearm: body.leftForearm,
     legPhase: 0,
     idle: {
       timer: 0, phase: 'none',
@@ -604,6 +606,7 @@ export async function createNPCs() {
       waypointDist: 0,
       waypointMax: 30 + Math.random() * 30,
       alive: true,
+      hp: 100,
       respawnTimer: 0,
       horizontal,
       aggressive: false,
@@ -664,6 +667,7 @@ function createGangNPC(x, z, gangInfo, gangIndex) {
     patrolDist: 0,
     patrolMax: 15 + Math.random() * 20,
     dead: false,
+    hp: 100,
     respawnTimer: 0,
     alive: true
   };

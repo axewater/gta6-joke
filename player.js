@@ -11,12 +11,18 @@ import { randomSidewalkPos } from './city.js';
 import { spawnTrafficCar } from './vehicles.js';
 import { applyVehicleDamage } from './vehicle-damage.js';
 import { playerBulletPool, policeBulletPool, gangBulletPool, tireSmokePool, tankShellPool, missilePool, idleSmokePool } from './object-pool.js';
+import { getSprintMultiplier, initInventory as resetInventory } from './inventory.js';
+import { showNotification, notifyCarStolen, notifyKill, notifyWasted, notifyRespawn, notifyMoneyCollected, notifyWantedIncrease } from './ui.js';
 
 // ── Crime System ────────────────────────────────────────────────────────
 export function commitCrime() {
+  const prevLevel = state.wantedLevel;
   state.wantedLevel = Math.min(state.wantedLevel + 1, 5);
   state.wantedDecayTimer = 0;
   state.lastCrimeTime = state.elapsedTime;
+  if (state.wantedLevel > prevLevel) {
+    notifyWantedIncrease(state.wantedLevel);
+  }
 }
 
 export function registerCivilianKill() {
@@ -34,13 +40,18 @@ export function registerPoliceKill() {
 }
 
 function recalcWanted() {
+  const prevLevel = state.wantedLevel;
   let minLevel = 0;
   if (state.killCount >= 1) minLevel = Math.max(minLevel, 1);
   if (state.killCount >= 2) minLevel = Math.max(minLevel, 2);
-  if (state.killCount >= 5) minLevel = Math.max(minLevel, 4);
+  if (state.killCount >= 4) minLevel = Math.max(minLevel, 3);
+  if (state.killCount >= 6) minLevel = Math.max(minLevel, 4);
   if (state.killCount >= 8) minLevel = Math.max(minLevel, 5);
   if (state.policeKilled >= 1) minLevel = Math.max(minLevel, 3);
   state.wantedLevel = Math.max(state.wantedLevel, minLevel);
+  if (state.wantedLevel > prevLevel) {
+    notifyWantedIncrease(state.wantedLevel);
+  }
 }
 
 // ── Update Player on Foot ───────────────────────────────────────────────
@@ -64,7 +75,7 @@ export function updatePlayer(dt) {
   const len = Math.sqrt(moveX * moveX + moveZ * moveZ);
   if (len > 0) { moveX /= len; moveZ /= len; }
 
-  const sprint = (k['ShiftLeft'] || k['ShiftRight']) ? SPRINT_MULT : 1;
+  const sprint = (k['ShiftLeft'] || k['ShiftRight']) ? getSprintMultiplier() : 1;
   const speed = PLAYER_SPEED * sprint;
 
   p.x += moveX * speed * dt;
@@ -74,9 +85,11 @@ export function updatePlayer(dt) {
     state.playerVelocityY = JUMP_FORCE;
   }
 
-  state.playerVelocityY += GRAVITY * dt;
-  p.y += state.playerVelocityY * dt;
-  if (p.y < 0) { p.y = 0; state.playerVelocityY = 0; }
+  if (state.currentInterior === null) {
+    state.playerVelocityY += GRAVITY * dt;
+    p.y += state.playerVelocityY * dt;
+    if (p.y < 0) { p.y = 0; state.playerVelocityY = 0; }
+  }
 
   const corrected = collideAABB(p.x, p.z, 0.25, 0.15);
   p.x = corrected.x; p.z = corrected.z;
@@ -149,13 +162,75 @@ export function updatePlayer(dt) {
     updateIdleAnimation(p, dt);
   }
 
-  // Punch animation
+  // ── Punch animation (alternating boxing punches) ─────────────────────
   if (state.isPunching) {
     state.punchTimer -= dt;
-    p.rightArm.rotation.x = -Math.PI / 2 * Math.max(0, state.punchTimer / 0.3);
+    const isLeft = state.punchHand === 'left';
+    const punchArm = isLeft ? p.leftArm : p.rightArm;
+    const offArm = isLeft ? p.rightArm : p.leftArm;
+    const punchForearm = isLeft ? p.leftForearm : p.rightForearm;
+    const sideSign = isLeft ? 1 : -1;
+
+    const totalDur = 0.3;
+    const elapsed = totalDur - state.punchTimer;
+    const windupEnd = 0.08;
+    const strikeEnd = 0.16;
+    // retract: 0.16 -> 0.30
+
+    if (elapsed < windupEnd) {
+      // Wind-up: pull arm back, bend forearm
+      const t = elapsed / windupEnd;
+      punchArm.rotation.x = 0.4 * t;           // pull back
+      punchArm.rotation.z = -sideSign * 0.2 * t; // tuck in
+      if (punchForearm) punchForearm.rotation.x = -1.2 * t; // bend elbow
+      // Body twist away from punch
+      if (p.bodyGroup) p.bodyGroup.rotation.y = sideSign * 0.15 * t;
+    } else if (elapsed < strikeEnd) {
+      // Strike: snap arm forward hard
+      const t = (elapsed - windupEnd) / (strikeEnd - windupEnd);
+      const ease = t * t * (3 - 2 * t); // smoothstep
+      punchArm.rotation.x = 0.4 - (0.4 + Math.PI / 2) * ease;  // -π/2 forward
+      punchArm.rotation.z = -sideSign * 0.2 * (1 - ease);
+      if (punchForearm) punchForearm.rotation.x = -1.2 * (1 - ease); // straighten
+      // Body twist into punch
+      if (p.bodyGroup) p.bodyGroup.rotation.y = sideSign * (0.15 - 0.35 * ease);
+      // Forward lunge
+      if (p.bodyGroup) p.bodyGroup.rotation.x = 0.08 * ease;
+
+      // Camera jolt forward at peak of strike
+      if (ease > 0.7 && !state.punchHitRegistered) {
+        state.cameraShake.intensity = Math.max(state.cameraShake.intensity, 0.15);
+        state.cameraShake.timer = Math.max(state.cameraShake.timer, 0.08);
+      }
+    } else {
+      // Retract: return to neutral
+      const t = (elapsed - strikeEnd) / (totalDur - strikeEnd);
+      const ease = t * t;
+      punchArm.rotation.x = -Math.PI / 2 * (1 - ease);
+      if (punchForearm) punchForearm.rotation.x = 0;
+      // Untwist body
+      if (p.bodyGroup) {
+        p.bodyGroup.rotation.y = sideSign * -0.2 * (1 - ease);
+        p.bodyGroup.rotation.x = 0.08 * (1 - ease);
+      }
+    }
+
+    // Guard arm: keep it up in a guard position
+    offArm.rotation.x = -0.5;
+    offArm.rotation.z = sideSign * 0.3;
+
     if (state.punchTimer <= 0) {
       state.isPunching = false;
-      p.rightArm.rotation.x = 0;
+      state.punchPhase = 'idle';
+      punchArm.rotation.x = 0;
+      punchArm.rotation.z = 0;
+      offArm.rotation.x = 0;
+      offArm.rotation.z = 0;
+      if (punchForearm) punchForearm.rotation.x = 0;
+      if (p.bodyGroup) {
+        p.bodyGroup.rotation.y = 0;
+        p.bodyGroup.rotation.x = isMoving && isSprinting ? 0.12 : 0;
+      }
     }
   }
 }
@@ -425,7 +500,7 @@ function updateIdleAnimation(p, dt) {
 export function updateVehicle(dt) {
   if (state.isDead) return;
   const v = state.currentVehicle;
-  if (v.isExploded) return;
+  if (!v || v.isExploded) return;
   const k = state.keys;
 
   // Use per-vehicle physics
@@ -620,6 +695,7 @@ export function handleVehicleToggle() {
         if (!nearest.wheels) nearest.wheels = [];
         state.vehicles.push(nearest);
         commitCrime();
+        notifyCarStolen();
         setTimeout(() => {
           state.trafficCars.push(spawnTrafficCar());
         }, 20000);
@@ -633,91 +709,13 @@ export function handleVehicleToggle() {
   }
 }
 
-// ── Punch ───────────────────────────────────────────────────────────────
-export function handlePunch() {
-  if (state.isPunching) return;
-  state.isPunching = true;
-  state.punchTimer = 0.3;
-
-  const p = state.player;
-  const fwd = { x: -Math.sin(p.mesh.rotation.y), z: -Math.cos(p.mesh.rotation.y) };
-
-  let closest = null, closestDist = 2.5;
-  for (const npc of state.npcs) {
-    if (!npc.alive) continue;
-    const dx = npc.x - p.x, dz = npc.z - p.z;
-    const dist = Math.sqrt(dx * dx + dz * dz);
-    if (dist > closestDist) continue;
-    const dot = fwd.x * (dx / dist) + fwd.z * (dz / dist);
-    if (dot > 0.3) { closestDist = dist; closest = npc; }
-  }
-
-  if (closest) {
-    closest.alive = false;
-    closest.mesh.rotation.x = Math.PI / 2;
-    closest.respawnTimer = 15;
-    registerCivilianKill();
-    setTimeout(() => { closest.mesh.visible = false; }, 1000);
-
-    for (const npc of state.npcs) {
-      if (!npc.alive || npc === closest) continue;
-      const dx = npc.x - p.x, dz = npc.z - p.z;
-      if (dx * dx + dz * dz < 225) {
-        npc.aggressive = true;
-        npc.aggroTimer = 10 + Math.random() * 5;
-      }
-    }
-  }
-
-  // Also check gang NPCs for punch
-  let closestGang = null, closestGangDist = 2.5;
-  for (const gnpc of state.gangNpcs) {
-    if (gnpc.dead) continue;
-    if (gnpc.ragdoll && gnpc.ragdoll.active) continue;
-    const dx = gnpc.x - p.x, dz = gnpc.z - p.z;
-    const dist = Math.sqrt(dx * dx + dz * dz);
-    if (dist > closestGangDist) continue;
-    const dot = fwd.x * (dx / dist) + fwd.z * (dz / dist);
-    if (dot > 0.3) { closestGangDist = dist; closestGang = gnpc; }
-  }
-  if (closestGang) {
-    closestGang.dead = true;
-    closestGang.mesh.rotation.x = Math.PI / 2;
-    closestGang.respawnTimer = 15;
-    registerCivilianKill();
-    setTimeout(() => { closestGang.mesh.visible = false; }, 1000);
-  }
-}
-
-// ── Shoot ───────────────────────────────────────────────────────────────
-export function handleShoot() {
-  if (state.shootCooldown > 0) return;
-  state.shootCooldown = 0.25;
-
-  const p = state.player;
-  const dir = new THREE.Vector3(0, 0, -1);
-  dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), state.camera.theta);
-
-  const bullet = playerBulletPool.acquire();
-  if (!bullet) return;
-  bullet.position.set(p.x, p.y + 1.5, p.z);
-  bullet.scale.set(1, 1, 1);
-
-  state.playerBullets.push({
-    mesh: bullet,
-    x: p.x, y: p.y + 1.5, z: p.z,
-    dx: dir.x * 80, dy: 0, dz: dir.z * 80,
-    life: 2.0
-  });
-  commitCrime();
-}
-
 // updateBullets moved to playerBulletSystem + policeBulletSystem in systems.js
+// handlePunch / handleShoot removed — replaced by fireWeapon() in inventory.js
 
 // ── Money Pickups Update ────────────────────────────────────────────────
 export function updateMoneyPickups(dt) {
-  const px = state.isInVehicle ? state.currentVehicle.x : state.player.x;
-  const pz = state.isInVehicle ? state.currentVehicle.z : state.player.z;
+  const px = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.x : state.player.x;
+  const pz = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.z : state.player.z;
 
   for (const pickup of state.moneyPickups) {
     if (!pickup.active) {
@@ -737,6 +735,7 @@ export function updateMoneyPickups(dt) {
     const dx = pickup.x - px, dz = pickup.z - pz;
     if (dx * dx + dz * dz < 4) {
       state.money += pickup.value;
+      notifyMoneyCollected(pickup.value);
       pickup.active = false;
       pickup.mesh.visible = false;
       pickup.respawnTimer = 30;
@@ -761,14 +760,23 @@ export function updateDeath(dt) {
     state.deathTimer -= dt;
     if (state.deathTimer <= 0) {
       state.isDead = false;
-      state.health = 100;
+      state.health = state.maxHealth || 100;
+      state.armor = 0;
       state.wantedLevel = 0;
       state.wantedDecayTimer = 0;
       state.money = Math.max(0, state.money - 100);
       state.hasGun = false;
       state.ragdoll.active = false;
-      document.getElementById('weapon').innerHTML = '&#9994; FIST';
+      // Reset inventory to fist only, keeping permanent upgrades
+      resetInventory();
+      document.getElementById('weapon').innerHTML = '\u270A FIST';
       document.getElementById('wasted-overlay').style.display = 'none';
+      // Clean up drop pickups
+      if (state.dropPickups) {
+        for (const dp of state.dropPickups) scene.remove(dp.mesh);
+        state.dropPickups = [];
+      }
+      notifyRespawn();
 
       for (const cop of state.policeOfficers) scene.remove(cop.mesh);
       state.policeOfficers = [];
@@ -805,16 +813,17 @@ export function updateDeath(dt) {
   if (state.health <= 0) {
     state.health = 0;
     state.isDead = true;
+    notifyWasted();
     state.deathTimer = 3;
     document.getElementById('wasted-overlay').style.display = 'flex';
   }
 }
 
 // ── Radio Popup ─────────────────────────────────────────────────────────
-export function showRadioPopup() {
-  const station = RADIO_STATIONS[Math.floor(Math.random() * RADIO_STATIONS.length)];
+export function showRadioPopup(stationName) {
+  const name = stationName || RADIO_STATIONS[Math.floor(Math.random() * RADIO_STATIONS.length)];
   const popup = document.getElementById('radio-popup');
-  popup.textContent = '📻 ' + station;
+  popup.textContent = '📻 ' + name;
   popup.classList.add('show');
   state.radioVisible = true;
   state.radioTimer = 3;

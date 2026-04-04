@@ -133,9 +133,10 @@ function spawnCollisionSparks(car) {
 }
 
 // ── Visual Degradation ──────────────────────────────────────────────────
+const _tmpColor = new THREE.Color();
 function updateDamageVisuals(car) {
   const level = car.damageLevel;
-  const origColor = new THREE.Color(car.originalColor);
+  const origColor = _tmpColor.set(car.originalColor);
 
   if (level >= 1) {
     const darken = 1 - level * 0.2;
@@ -331,7 +332,7 @@ function ejectPlayerFromVehicle(car) {
   const { triggerRagdoll } = require_triggerRagdoll();
   const awayX = Math.sin(ejectAngle) * 12;
   const awayZ = Math.cos(ejectAngle) * 12;
-  triggerRagdoll(awayX, 0, awayZ, false);
+  if (triggerRagdoll) triggerRagdoll(awayX, 0, awayZ, false);
   state.health -= 30;
 }
 

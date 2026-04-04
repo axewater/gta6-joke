@@ -2,13 +2,17 @@ import * as THREE from 'three';
 import { camera } from './renderer.js';
 import { state } from './state.js';
 
+// Reusable vectors to avoid per-frame allocations
+const _targetPos = new THREE.Vector3();
+const _lookTarget = new THREE.Vector3();
+
 export function updateCamera(dt) {
   state.camera.theta -= state.mouse.dx * 0.003;
   state.camera.phi = Math.max(0.1, Math.min(1.4, state.camera.phi + state.mouse.dy * 0.003));
 
   const target = state.isInVehicle
-    ? new THREE.Vector3(state.currentVehicle.x, 1.5, state.currentVehicle.z)
-    : new THREE.Vector3(state.player.x, state.player.y + 1.5, state.player.z);
+    ? _lookTarget.set(state.currentVehicle.x, 1.5, state.currentVehicle.z)
+    : _lookTarget.set(state.player.x, state.player.y + 1.5, state.player.z);
 
   let theta = state.camera.theta;
   let phi = state.camera.phi;
@@ -33,6 +37,8 @@ export function updateCamera(dt) {
   const camY = target.y + dist * Math.sin(phi);
   const camZ = target.z + dist * Math.cos(theta) * Math.cos(phi);
 
-  camera.position.lerp(new THREE.Vector3(camX, camY, camZ), 0.1);
+  _targetPos.set(camX, camY, camZ);
+  const smoothing = 1 - Math.pow(0.001, dt);
+  camera.position.lerp(_targetPos, smoothing);
   camera.lookAt(target);
 }
