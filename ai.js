@@ -5,17 +5,22 @@ import { GRID, CELL, HALF_CITY, ROAD, GANG_ZONES, GANG_SHOOT_COOLDOWN } from './
 import { collideAABB, triggerRagdoll } from './physics.js';
 import { createPoliceOfficer } from './characters.js';
 import { createPoliceCar, createTank } from './vehicles.js';
-import { randomSidewalkPos } from './city.js';
+import { randomSidewalkPos, randomSidewalkPosNear } from './city.js';
 import { launchNpcRagdoll } from './npc-ragdoll.js';
 import { policeBulletPool, gangBulletPool, tankShellPool } from './object-pool.js';
 import { applyPlayerDamage } from './inventory.js';
 
 let nextTankId = 0;
 
+// ── NPC proximity pooling constants ──────────────────────────────────────
+const NPC_FADE_START = 220;  // begin fading beyond this manhattan distance
+const NPC_POOL_DIST  = 300;  // fully pooled (opacity 0) beyond this
+const NPC_FADE_SPEED = 1.8;  // opacity units per second
+
 // ── NPC AI ────────────────────────────────────────────────────────────
 export function updateNPCs(dt) {
-  const playerX = state.isInVehicle ? state.currentVehicle.x : state.player.x;
-  const playerZ = state.isInVehicle ? state.currentVehicle.z : state.player.z;
+  const playerX = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.x : state.player.x;
+  const playerZ = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.z : state.player.z;
 
   for (const npc of state.npcs) {
     if (!npc.alive) {
@@ -27,6 +32,7 @@ export function updateNPCs(dt) {
         npc.isSitting = false;
         npc.hp = 100;
         npc.flinch = null;
+        npc.ragdoll = null;
         npc.mesh.visible = true;
         npc.mesh.rotation.x = 0;
         npc.mesh.rotation.z = 0;
@@ -52,6 +58,33 @@ export function updateNPCs(dt) {
         if (npc.leftArm) { npc.leftArm.rotation.x = 0; npc.rightArm.rotation.x = 0; }
       }
       continue;
+    }
+
+    // ── Proximity pooling with fade ──────────────────────────────────────
+    if (npc.opacity !== undefined) {
+      const dist = Math.abs(npc.x - playerX) + Math.abs(npc.z - playerZ);
+      const targetOpacity = dist >= NPC_POOL_DIST ? 0
+        : dist > NPC_FADE_START ? 1 - (dist - NPC_FADE_START) / (NPC_POOL_DIST - NPC_FADE_START)
+        : 1;
+      const delta = dt * NPC_FADE_SPEED;
+      npc.opacity = npc.opacity < targetOpacity
+        ? Math.min(targetOpacity, npc.opacity + delta)
+        : Math.max(targetOpacity, npc.opacity - delta);
+      if (Math.abs(npc.opacity - npc._lastOpacity) > 0.02) {
+        npc._lastOpacity = npc.opacity;
+        npc.mesh.traverse(child => {
+          if (child.isMesh && child.material) child.material.opacity = npc.opacity;
+        });
+      }
+      // When fully faded: teleport near player so the pool stays dense around them
+      if (npc.opacity <= 0 && npc.alive) {
+        const pos = randomSidewalkPosNear(playerX, playerZ);
+        npc.x = pos.x; npc.z = pos.z;
+        npc.mesh.position.set(npc.x, 0, npc.z);
+        // Reset waypoint so NPC starts walking naturally at new position
+        npc.waypointDist = 0;
+        npc.waypointMax = 30 + Math.random() * 30;
+      }
     }
 
     // Distance-based throttling: far NPCs update at ~7.5Hz
@@ -94,12 +127,19 @@ export function updateNPCs(dt) {
         }
       }
 
+      const preX = npc.x, preZ = npc.z;
       const c = collideAABB(npc.x, npc.z, 0.2, 0.15);
       npc.x = c.x; npc.z = c.z;
+      // Building blocked the NPC — turn it away so it doesn't get stuck
+      const cdx = npc.x - preX, cdz = npc.z - preZ;
+      if (cdx * cdx + cdz * cdz > 0.01) {
+        npc.direction += Math.PI * (0.75 + Math.random() * 0.5) * (Math.random() > 0.5 ? 1 : -1);
+        npc.waypointDist = 0;
+      }
       npc.mesh.rotation.y = npc.direction;
 
-      // Chance to sit at a nearby restaurant seat
-      if (state.restaurantSeats.length > 0 && Math.random() < 0.001) {
+      // Chance to sit at a nearby restaurant seat (kept low so most NPCs keep walking)
+      if (state.restaurantSeats.length > 0 && Math.random() < 0.0002) {
         for (let si = 0; si < state.restaurantSeats.length; si++) {
           const seat = state.restaurantSeats[si];
           if (seat.occupied) continue;
@@ -268,8 +308,8 @@ export function updatePolice(dt) {
   while (state.policeCars.length < maxCops) {
     const angle = Math.random() * Math.PI * 2;
     const dist = 80 + Math.random() * 40;
-    const bx = (state.isInVehicle ? state.currentVehicle.x : state.player.x) + Math.cos(angle) * dist;
-    const bz = (state.isInVehicle ? state.currentVehicle.z : state.player.z) + Math.sin(angle) * dist;
+    const bx = ((state.isInVehicle && state.currentVehicle) ? state.currentVehicle.x : state.player.x) + Math.cos(angle) * dist;
+    const bz = ((state.isInVehicle && state.currentVehicle) ? state.currentVehicle.z : state.player.z) + Math.sin(angle) * dist;
     state.policeCars.push(createPoliceCar(bx, bz, Math.random() * Math.PI * 2));
   }
   while (state.policeCars.length > maxCops) {
@@ -277,8 +317,8 @@ export function updatePolice(dt) {
     scene.remove(cop.mesh);
   }
 
-  const playerX = state.isInVehicle ? state.currentVehicle.x : state.player.x;
-  const playerZ = state.isInVehicle ? state.currentVehicle.z : state.player.z;
+  const playerX = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.x : state.player.x;
+  const playerZ = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.z : state.player.z;
 
   for (const cop of state.policeCars) {
     const dx = playerX - cop.x, dz = playerZ - cop.z;
@@ -327,8 +367,8 @@ export function updateTanks(dt) {
   while (state.tanks.length < targetCount) {
     const angle = Math.random() * Math.PI * 2;
     const dist = 100 + Math.random() * 50;
-    const px = state.isInVehicle ? state.currentVehicle.x : state.player.x;
-    const pz = state.isInVehicle ? state.currentVehicle.z : state.player.z;
+    const px = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.x : state.player.x;
+    const pz = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.z : state.player.z;
     const tank = createTank(px + Math.cos(angle) * dist, pz + Math.sin(angle) * dist);
     tank.tankId = nextTankId++;
     state.tanks.push(tank);
@@ -341,16 +381,14 @@ export function updateTanks(dt) {
     for (let i = shells.length - 1; i >= 0; i--) {
       if (shells[i].tankId === removedId) {
         tankShellPool.release(shells[i].mesh);
-        shells[i] = shells[shells.length - 1];
-        shells.pop();
-        i++; // re-check swapped-in element
+        shells.splice(i, 1);
       }
     }
     scene.remove(removed.mesh);
   }
 
-  const playerX = state.isInVehicle ? state.currentVehicle.x : state.player.x;
-  const playerZ = state.isInVehicle ? state.currentVehicle.z : state.player.z;
+  const playerX = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.x : state.player.x;
+  const playerZ = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.z : state.player.z;
 
   for (const tank of state.tanks) {
     const dx = playerX - tank.x, dz = playerZ - tank.z;
@@ -403,8 +441,8 @@ export function updatePoliceOfficers(dt) {
   while (state.policeOfficers.length < maxOfficers) {
     const angle = Math.random() * Math.PI * 2;
     const dist = 40 + Math.random() * 30;
-    const bx = (state.isInVehicle ? state.currentVehicle.x : state.player.x) + Math.cos(angle) * dist;
-    const bz = (state.isInVehicle ? state.currentVehicle.z : state.player.z) + Math.sin(angle) * dist;
+    const bx = ((state.isInVehicle && state.currentVehicle) ? state.currentVehicle.x : state.player.x) + Math.cos(angle) * dist;
+    const bz = ((state.isInVehicle && state.currentVehicle) ? state.currentVehicle.z : state.player.z) + Math.sin(angle) * dist;
     state.policeOfficers.push(createPoliceOfficer(bx, bz));
   }
   while (state.policeOfficers.length > maxOfficers) {
@@ -418,8 +456,8 @@ export function updatePoliceOfficers(dt) {
     scene.remove(cop.mesh);
   }
 
-  const playerX = state.isInVehicle ? state.currentVehicle.x : state.player.x;
-  const playerZ = state.isInVehicle ? state.currentVehicle.z : state.player.z;
+  const playerX = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.x : state.player.x;
+  const playerZ = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.z : state.player.z;
 
   for (const cop of state.policeOfficers) {
     if (cop.ragdoll && cop.ragdoll.active) continue;
@@ -507,8 +545,8 @@ function getGangZoneBounds(gangIndex) {
 
 // ── Gang NPC AI ──────────────────────────────────────────────────────
 export function updateGangNPCs(dt) {
-  const playerX = state.isInVehicle ? state.currentVehicle.x : state.player.x;
-  const playerZ = state.isInVehicle ? state.currentVehicle.z : state.player.z;
+  const playerX = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.x : state.player.x;
+  const playerZ = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.z : state.player.z;
 
   for (const gnpc of state.gangNpcs) {
     // Respawn if dead
@@ -518,6 +556,7 @@ export function updateGangNPCs(dt) {
         gnpc.dead = false;
         gnpc.hp = 100;
         gnpc.flinch = null;
+        gnpc.ragdoll = null;
         gnpc.mesh.visible = true;
         gnpc.mesh.rotation.x = 0;
         gnpc.mesh.rotation.z = 0;
@@ -604,7 +643,7 @@ export function updateGangNPCs(dt) {
           const ndx = closestNpc.x - gnpc.x, ndz = closestNpc.z - gnpc.z;
           const nd = Math.sqrt(ndx * ndx + ndz * ndz);
           const bullet = gangBulletPool.acquire();
-          if (!bullet) break;
+          if (!bullet) continue;
           bullet.position.set(gnpc.x, 1.3, gnpc.z);
           state.gangBullets.push({
             mesh: bullet, x: gnpc.x, y: 1.3, z: gnpc.z,

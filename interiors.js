@@ -99,8 +99,8 @@ export function updateInteriors(dt) {
   // Drunk effect
   if (drunkTimer > 0) {
     drunkTimer -= dt;
-    drunkIntensity = Math.min(1, drunkTimer / 15) * 0.03;
-    if (drunkTimer <= 0) { drunkIntensity = 0; }
+    if (drunkTimer <= 0) { drunkTimer = 0; drunkIntensity = 0; }
+    else { drunkIntensity = Math.min(1, drunkTimer / 15) * 0.03; }
   }
 
   // Interior NPC animations
@@ -1225,9 +1225,24 @@ function onShopKeyDown(e) {
     }
   }
 
-  // Escape — close shop menu
-  if (e.code === 'Escape' && state.interiorShopOpen) {
-    closeShopMenu();
+  // Interior shop menu navigation (keyboard + gamepad D-pad)
+  if (state.interiorShopOpen) {
+    if (e.code === 'Escape') {
+      closeShopMenu();
+      return;
+    }
+    const buttons = shopMenuItems ? shopMenuItems.querySelectorAll('.shop-menu-btn') : [];
+    if (buttons.length === 0) return;
+    if (e.code === 'ArrowUp' || e.code === 'KeyW') {
+      interiorShopSelection = (interiorShopSelection - 1 + buttons.length) % buttons.length;
+      updateInteriorShopHighlight();
+    } else if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+      interiorShopSelection = (interiorShopSelection + 1) % buttons.length;
+      updateInteriorShopHighlight();
+    } else if (e.code === 'Enter' || e.code === 'Space') {
+      buttons[interiorShopSelection]?.click();
+    }
+    return;
   }
 }
 
@@ -1381,8 +1396,11 @@ function openClubMenu() {
 //  SHOP MENU UI
 // ========================================================================
 
+let interiorShopSelection = 0;
+
 function openShopMenu(title, items) {
   state.interiorShopOpen = true;
+  interiorShopSelection = 0;
   if (shopMenuTitle) shopMenuTitle.textContent = title;
   if (shopMenuItems) {
     shopMenuItems.innerHTML = '';
@@ -1395,12 +1413,22 @@ function openShopMenu(title, items) {
       }
       shopMenuItems.appendChild(btn);
     }
+    updateInteriorShopHighlight();
   }
   if (shopMenuEl) shopMenuEl.style.display = 'flex';
-  // Unlock pointer for menu interaction
-  if (document.pointerLockElement) {
+  // Unlock pointer for menu interaction (skip for gamepad — no mouse needed)
+  if (document.pointerLockElement && state.inputMode !== 'gamepad') {
     document.exitPointerLock();
   }
+}
+
+function updateInteriorShopHighlight() {
+  if (!shopMenuItems) return;
+  const buttons = shopMenuItems.querySelectorAll('.shop-menu-btn');
+  buttons.forEach((btn, i) => {
+    btn.style.outline = i === interiorShopSelection ? '2px solid #fff' : '';
+    btn.style.outlineOffset = i === interiorShopSelection ? '-2px' : '';
+  });
 }
 
 function closeShopMenu() {
@@ -1511,6 +1539,11 @@ function applyTattoo(color) {
 
 function showPrompt(text) {
   if (shopPromptEl) {
+    if (state.inputMode === 'gamepad') {
+      text = text.replace(/Press F/g, 'Press (X)')
+                 .replace(/Press R/g, 'Press (B)')
+                 .replace(/Press E/g, 'Press (Y)');
+    }
     shopPromptEl.textContent = text;
     shopPromptEl.style.display = 'block';
   }

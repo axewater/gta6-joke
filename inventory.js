@@ -390,7 +390,7 @@ function fireMelee(weapon, def) {
   state.punchHitRegistered = false;
 
   const p = state.player;
-  const fwd = { x: -Math.sin(p.mesh.rotation.y), z: -Math.cos(p.mesh.rotation.y) };
+  const fwd = { x: -Math.sin(state.camera.theta), z: -Math.cos(state.camera.theta) };
 
   // ── Find closest target across all NPC types ────────────────────────
   let target = null, targetDist = def.range, targetType = null;
@@ -399,7 +399,7 @@ function fireMelee(weapon, def) {
     if (!npc.alive) continue;
     const dx = npc.x - p.x, dz = npc.z - p.z;
     const dist = Math.sqrt(dx * dx + dz * dz);
-    if (dist > targetDist) continue;
+    if (dist > targetDist || dist < 0.01) continue;
     const dot = fwd.x * (dx / dist) + fwd.z * (dz / dist);
     if (dot > 0.3) { targetDist = dist; target = npc; targetType = 'civilian'; }
   }
@@ -409,7 +409,7 @@ function fireMelee(weapon, def) {
     if (gnpc.ragdoll && gnpc.ragdoll.active) continue;
     const dx = gnpc.x - p.x, dz = gnpc.z - p.z;
     const dist = Math.sqrt(dx * dx + dz * dz);
-    if (dist > targetDist) continue;
+    if (dist > targetDist || dist < 0.01) continue;
     const dot = fwd.x * (dx / dist) + fwd.z * (dz / dist);
     if (dot > 0.3) { targetDist = dist; target = gnpc; targetType = 'gang'; }
   }
@@ -418,7 +418,7 @@ function fireMelee(weapon, def) {
     if (cop.ragdoll && cop.ragdoll.active) continue;
     const dx = cop.x - p.x, dz = cop.z - p.z;
     const dist = Math.sqrt(dx * dx + dz * dz);
-    if (dist > targetDist) continue;
+    if (dist > targetDist || dist < 0.01) continue;
     const dot = fwd.x * (dx / dist) + fwd.z * (dz / dist);
     if (dot > 0.3) { targetDist = dist; target = cop; targetType = 'police'; }
   }
@@ -963,8 +963,8 @@ export function updateInventory(dt) {
 }
 
 function updateDropPickups(dt) {
-  const px = state.isInVehicle ? state.currentVehicle.x : state.player.x;
-  const pz = state.isInVehicle ? state.currentVehicle.z : state.player.z;
+  const px = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.x : state.player.x;
+  const pz = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.z : state.player.z;
 
   for (let i = state.dropPickups.length - 1; i >= 0; i--) {
     const p = state.dropPickups[i];
@@ -1150,7 +1150,10 @@ function renderShopMenu() {
     html += `</div>`;
   }
   html += `</div>`;
-  html += `<div style="text-align:center;color:#888;font-size:11px;margin-top:10px;">W/S to navigate | ENTER to buy | F to close</div>`;
+  const navHint = state.inputMode === 'gamepad'
+    ? 'D-Pad to navigate | (A) to buy | (B) to close'
+    : 'W/S to navigate | ENTER to buy | F to close';
+  html += `<div style="text-align:center;color:#888;font-size:11px;margin-top:10px;">${navHint}</div>`;
 
   shopMenuEl.innerHTML = html;
   shopMenuEl.style.display = 'block';

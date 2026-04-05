@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { scene } from './renderer.js';
 import { state } from './state.js';
-import { GRID, CELL, HALF_CITY, TRAFFIC_CAR_COUNT } from './constants.js';
+import { GRID, CELL, HALF_CITY, ROAD, TRAFFIC_CAR_COUNT } from './constants.js';
 
 const yieldFrame = () => new Promise(r => requestAnimationFrame(r));
 
@@ -101,10 +101,10 @@ export function createDetailedCar(x, z, rotation, color, options = {}) {
   // Side windows — flush with body half-width (2.2/2 = 1.1)
   const sideWinGeo = new THREE.BoxGeometry(0.07, 0.5, 1.3);
   const lWin = new THREE.Mesh(sideWinGeo, glassMat);
-  lWin.position.set(-1.1, 1.75, -0.1);
+  lWin.position.set(-1.1, 1.6, -0.1);
   group.add(lWin);
   const rWin = new THREE.Mesh(sideWinGeo, glassMat);
-  rWin.position.set(1.1, 1.75, -0.1);
+  rWin.position.set(1.1, 1.6, -0.1);
   group.add(rWin);
 
   // ── Roof details ──────────────────────────────────────────────────
@@ -220,7 +220,7 @@ export function createDetailedCar(x, z, rotation, color, options = {}) {
     isTraffic: false,
     vehicleType: 'sedan',
     // Per-vehicle physics
-    maxSpeed: 30, accel: 15, brake: 20, friction: 5, turnRate: 2.5, grip: 1.0,
+    maxSpeed: 45, accel: 7, brake: 20, friction: 5, turnRate: 2.5, grip: 1.0,
     mass: 1.0,
     // Damage system
     health: 100,
@@ -443,7 +443,7 @@ export function createSportsCar(x, z, rotation, color = 0xFF0000, options = {}) 
     isTraffic: false,
     vehicleType: 'sports',
     // Sports car physics — low grip for drifting
-    maxSpeed: 40, accel: 20, brake: 18, friction: 3, turnRate: 3.0, grip: 0.4,
+    maxSpeed: 65, accel: 13, brake: 18, friction: 3, turnRate: 3.0, grip: 0.4,
     mass: 0.9,
     // Damage system
     health: 100,
@@ -604,7 +604,7 @@ export function createMotorcycle(x, z, rotation, color = 0x222222, options = {})
     isTraffic: false,
     vehicleType: 'motorcycle',
     // Motorcycle physics — very fast, nimble, unstable
-    maxSpeed: 45, accel: 25, brake: 22, friction: 4, turnRate: 4.0, grip: 0.7,
+    maxSpeed: 75, accel: 20, brake: 22, friction: 4, turnRate: 4.0, grip: 0.7,
     mass: 0.4,
     // Damage system — fragile
     health: 50,
@@ -697,10 +697,10 @@ export function createPickupTruck(x, z, rotation, color = 0x5C4033, options = {}
   // Side windows — flush with body half-width (2.4/2 = 1.2)
   const sideWinGeo = new THREE.BoxGeometry(0.07, 0.55, 1.0);
   const lWin = new THREE.Mesh(sideWinGeo, glassMat);
-  lWin.position.set(-1.2, 2.0, -0.15);
+  lWin.position.set(-1.2, 1.85, -0.15);
   group.add(lWin);
   const rWin = new THREE.Mesh(sideWinGeo, glassMat);
-  rWin.position.set(1.2, 2.0, -0.15);
+  rWin.position.set(1.2, 1.85, -0.15);
   group.add(rWin);
 
   // Side mirrors
@@ -783,8 +783,8 @@ export function createPickupTruck(x, z, rotation, color = 0x5C4033, options = {}
     waypointMax: 40 + Math.random() * 40,
     isTraffic: false,
     vehicleType: 'pickup',
-    // Pickup physics — slow, heavy, strong
-    maxSpeed: 22, accel: 10, brake: 18, friction: 6, turnRate: 2.0, grip: 0.9,
+    // Pickup physics — heavy, strong
+    maxSpeed: 32, accel: 5, brake: 18, friction: 6, turnRate: 2.0, grip: 0.9,
     mass: 1.6,
     // Damage system — tough
     health: 150,
@@ -961,8 +961,8 @@ export function createVan(x, z, rotation, color = 0xEEEEEE, options = {}) {
     waypointMax: 40 + Math.random() * 40,
     isTraffic: false,
     vehicleType: 'van',
-    // Van physics — boxy, slow, wide
-    maxSpeed: 20, accel: 8, brake: 15, friction: 6, turnRate: 1.8, grip: 0.85,
+    // Van physics — boxy, wide
+    maxSpeed: 28, accel: 4, brake: 15, friction: 6, turnRate: 1.8, grip: 0.85,
     mass: 1.5,
     // Damage system
     health: 120,
@@ -1169,7 +1169,7 @@ export function createConvertible(x, z, rotation, color = 0x00CCCC, options = {}
     isTraffic: false,
     vehicleType: 'convertible',
     // Convertible physics — medium-fast, decent handling
-    maxSpeed: 35, accel: 18, brake: 20, friction: 5, turnRate: 2.8, grip: 0.85,
+    maxSpeed: 55, accel: 10, brake: 20, friction: 5, turnRate: 2.8, grip: 0.85,
     mass: 0.85,
     // Damage system — lighter
     health: 80,
@@ -1258,7 +1258,7 @@ export function createSUV(x, z, rotation, color = 0x222222, options = {}) {
   for (let i = 0; i < 2; i++) {
     const zPos = 0.1 - i * 1.0;
     const winL = new THREE.Mesh(sideWinGeo1, glassMat);
-    winL.position.set(-1.25, 1.95, zPos);
+    winL.position.set(-1.25, 1.82, zPos);
     group.add(winL);
     const winR = winL.clone();
     winR.position.x = 1.25;
@@ -1381,7 +1381,7 @@ export function createSUV(x, z, rotation, color = 0x222222, options = {}) {
     isTraffic: false,
     vehicleType: 'suv',
     // SUV physics — medium, sturdy
-    maxSpeed: 25, accel: 12, brake: 18, friction: 5, turnRate: 2.2, grip: 0.9,
+    maxSpeed: 38, accel: 6, brake: 18, friction: 5, turnRate: 2.2, grip: 0.9,
     mass: 1.4,
     // Damage system — sturdy
     health: 130,
@@ -1748,13 +1748,15 @@ export async function createTrafficCars() {
     const horizontal = Math.random() > 0.5;
     let x, z, rot;
     if (horizontal) {
-      z = -HALF_CITY + roadIdx * CELL + (Math.random() > 0.5 ? 3 : -3);
+      const lane = Math.random() > 0.5 ? 1 : -1;
+      z = -HALF_CITY + roadIdx * CELL + lane * (ROAD / 4);
       x = -HALF_CITY + Math.random() * (GRID * CELL);
-      rot = Math.random() > 0.5 ? 0 : Math.PI;
+      rot = lane > 0 ? 0 : Math.PI;
     } else {
-      x = -HALF_CITY + roadIdx * CELL + (Math.random() > 0.5 ? 3 : -3);
+      const lane = Math.random() > 0.5 ? 1 : -1;
+      x = -HALF_CITY + roadIdx * CELL + lane * (ROAD / 4);
       z = -HALF_CITY + Math.random() * (GRID * CELL);
-      rot = Math.random() > 0.5 ? Math.PI / 2 : -Math.PI / 2;
+      rot = lane > 0 ? -Math.PI / 2 : Math.PI / 2;
     }
     z = Math.min(z, HALF_CITY - 5);
 
@@ -1788,13 +1790,15 @@ export function spawnTrafficCar() {
   const horizontal = Math.random() > 0.5;
   let x, z, rot;
   if (horizontal) {
-    z = -HALF_CITY + roadIdx * CELL + (Math.random() > 0.5 ? 3 : -3);
+    const lane = Math.random() > 0.5 ? 1 : -1;
+    z = -HALF_CITY + roadIdx * CELL + lane * (ROAD / 4);
     x = -HALF_CITY + Math.random() * (GRID * CELL);
-    rot = Math.random() > 0.5 ? 0 : Math.PI;
+    rot = lane > 0 ? 0 : Math.PI;
   } else {
-    x = -HALF_CITY + roadIdx * CELL + (Math.random() > 0.5 ? 3 : -3);
+    const lane = Math.random() > 0.5 ? 1 : -1;
+    x = -HALF_CITY + roadIdx * CELL + lane * (ROAD / 4);
     z = -HALF_CITY + Math.random() * (GRID * CELL);
-    rot = Math.random() > 0.5 ? Math.PI / 2 : -Math.PI / 2;
+    rot = lane > 0 ? -Math.PI / 2 : Math.PI / 2;
   }
   z = Math.min(z, HALF_CITY - 5);
 

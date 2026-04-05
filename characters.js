@@ -92,16 +92,23 @@ export function createCharacterHead(skinColor, options = {}) {
   rightSide.position.x = 0.34;
   group.add(rightSide);
 
-  // Optional blocky hat — raised to sit on hair
+  // Optional snapback cap
   if (options.hat) {
     const hatColor = options.hatColor || 0x111111;
-    const hatMat = new THREE.MeshStandardMaterial({ color: hatColor });
-    const brim = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.07, 0.8), hatMat);
-    brim.position.set(0, 0.33, 0);
-    group.add(brim);
-    const crown = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.28, 0.52), hatMat);
-    crown.position.set(0, 0.47, 0);
+    const hatMat = new THREE.MeshStandardMaterial({ color: hatColor, roughness: 0.7 });
+    const crownGeo = new THREE.SphereGeometry(0.38, 8, 4, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    const crown = new THREE.Mesh(crownGeo, hatMat);
+    crown.position.set(0, 0.22, 0);
     group.add(crown);
+    const brimGeo = new THREE.BoxGeometry(0.52, 0.04, 0.32);
+    const brim = new THREE.Mesh(brimGeo, hatMat);
+    brim.position.set(0, 0.22, 0.22);
+    brim.rotation.x = -0.12;
+    group.add(brim);
+    const buttonGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.03, 6);
+    const button = new THREE.Mesh(buttonGeo, hatMat);
+    button.position.set(0, 0.6, 0);
+    group.add(button);
   }
 
   // Optional neon sunglasses (emissive strip)
@@ -204,16 +211,45 @@ export function createPlayerHead(skinColor, options = {}) {
   rightSide.position.x = 0.34;
   group.add(rightSide);
 
-  // Optional blocky hat — raised to sit on top of hair
+  // Optional snapback cap with GTA VI logo
   if (options.hat) {
     const hatColor = options.hatColor || 0x111111;
-    const hatMat = new THREE.MeshStandardMaterial({ color: hatColor });
-    const brim = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.07, 0.8), hatMat);
-    brim.position.set(0, 0.33, 0);
-    group.add(brim);
-    const crown = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.28, 0.52), hatMat);
-    crown.position.set(0, 0.47, 0);
+    const hatMat = new THREE.MeshStandardMaterial({ color: hatColor, roughness: 0.7 });
+    // Dome crown — half-sphere hugging the head
+    const crownGeo = new THREE.SphereGeometry(0.38, 8, 4, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    const crown = new THREE.Mesh(crownGeo, hatMat);
+    crown.position.set(0, 0.22, 0);
     group.add(crown);
+    // Flat brim extending forward
+    const brimGeo = new THREE.BoxGeometry(0.52, 0.04, 0.32);
+    const brim = new THREE.Mesh(brimGeo, hatMat);
+    brim.position.set(0, 0.22, 0.22);
+    brim.rotation.x = -0.12;
+    group.add(brim);
+    // Top button
+    const buttonGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.03, 6);
+    const button = new THREE.Mesh(buttonGeo, hatMat);
+    button.position.set(0, 0.6, 0);
+    group.add(button);
+    // GTA VI front logo
+    const logoCanvas = document.createElement('canvas');
+    logoCanvas.width = 128;
+    logoCanvas.height = 64;
+    const ctx = logoCanvas.getContext('2d');
+    ctx.fillStyle = hatColor ? '#' + new THREE.Color(hatColor).getHexString() : '#111111';
+    ctx.fillRect(0, 0, 128, 64);
+    ctx.fillStyle = '#f5c518';
+    ctx.font = 'bold 38px Impact, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('GTA VI', 64, 34);
+    const logoTex = new THREE.CanvasTexture(logoCanvas);
+    const logoMat = new THREE.MeshStandardMaterial({ map: logoTex, roughness: 0.6 });
+    const logoGeo = new THREE.PlaneGeometry(0.32, 0.16);
+    const logo = new THREE.Mesh(logoGeo, logoMat);
+    logo.position.set(0, 0.38, 0.34);
+    logo.rotation.x = -0.35;
+    group.add(logo);
   }
 
   // Optional neon sunglasses — toned down emissive
@@ -593,6 +629,10 @@ export async function createNPCs() {
     root.scale.set(0.5, 0.625, 0.5);
     root.position.set(nx, 0, nz);
     root.rotation.y = dir;
+    // Enable transparency on all child materials for proximity fade
+    root.traverse(child => {
+      if (child.isMesh && child.material) child.material.transparent = true;
+    });
     scene.add(root);
 
     state.npcs.push({
@@ -613,7 +653,9 @@ export async function createNPCs() {
       aggroTimer: 0,
       isSitting: false,
       sitTimer: 0,
-      seatIndex: -1
+      seatIndex: -1,
+      opacity: 1,
+      _lastOpacity: 1,
     });
   }
 }

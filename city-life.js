@@ -877,7 +877,6 @@ function placeStopSigns() {
     const smat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5 });
     const sign = new THREE.Mesh(signGeo, smat);
     sign.rotation.x = Math.PI / 2;
-    sign.rotation.z = Math.PI / 2;
     sign.position.y = 3.1;
     group.add(sign);
 
@@ -1126,8 +1125,8 @@ function placeParkingMeters() {
 export function updateCityLife(st, delta) {
   if (!state.cityLife) return;
   const cl = state.cityLife;
-  const playerX = state.isInVehicle ? state.currentVehicle.x : state.player.x;
-  const playerZ = state.isInVehicle ? state.currentVehicle.z : state.player.z;
+  const playerX = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.x : state.player.x;
+  const playerZ = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.z : state.player.z;
 
   updateBirds(cl, delta, playerX, playerZ);
   updateStrayDogs(cl, delta, playerX, playerZ);
@@ -1415,7 +1414,8 @@ function updateInteractions(cl, dt, px, pz) {
     if (dx * dx + dz * dz < 9) {
       const timeSinceUse = state.elapsedTime - atm.lastUseTime;
       if (timeSinceUse >= atm.cooldown) {
-        promptText = state.isMobile ? 'Tap $ to use ATM (+$100)' : 'Press F to use ATM (+$100)';
+        promptText = state.inputMode === 'gamepad' ? 'Press (X) to use ATM (+$100)'
+          : state.isMobile ? 'Tap $ to use ATM (+$100)' : 'Press F to use ATM (+$100)';
         if (state.keys['KeyF']) {
           state.money += 100;
           atm.lastUseTime = state.elapsedTime;
@@ -1437,7 +1437,8 @@ function updateInteractions(cl, dt, px, pz) {
       const dx = px - vendor.x, dz = pz - vendor.z;
       if (dx * dx + dz * dz < 9) {
         if (state.money >= 5) {
-          promptText = state.isMobile ? 'Tap $ to buy snack ($5, +15 HP)' : 'Press F to buy snack ($5, +15 HP)';
+          promptText = state.inputMode === 'gamepad' ? 'Press (X) to buy snack ($5, +15 HP)'
+            : state.isMobile ? 'Tap $ to buy snack ($5, +15 HP)' : 'Press F to buy snack ($5, +15 HP)';
           if (state.keys['KeyF']) {
             state.money -= 5;
             state.health = Math.min(100, state.health + 15);
@@ -1459,7 +1460,8 @@ function updateInteractions(cl, dt, px, pz) {
       const dx = px - vm.x, dz = pz - vm.z;
       if (dx * dx + dz * dz < 6) {
         if (state.money >= 2) {
-          promptText = state.isMobile ? 'Tap $ to buy drink ($2, +5 HP)' : 'Press F to buy drink ($2, +5 HP)';
+          promptText = state.inputMode === 'gamepad' ? 'Press (X) to buy drink ($2, +5 HP)'
+            : state.isMobile ? 'Tap $ to buy drink ($2, +5 HP)' : 'Press F to buy drink ($2, +5 HP)';
           if (state.keys['KeyF']) {
             state.money -= 2;
             state.health = Math.min(100, state.health + 5);

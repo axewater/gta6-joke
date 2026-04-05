@@ -319,6 +319,7 @@ export function explodeVehicle(car) {
 
 // ── Eject Player ────────────────────────────────────────────────────────
 function ejectPlayerFromVehicle(car) {
+  if (!state.player || !state.player.mesh) return;
   const ejectAngle = car.rotation + Math.PI / 2;
   state.player.x = car.x + Math.sin(ejectAngle) * 4;
   state.player.z = car.z + Math.cos(ejectAngle) * 4;

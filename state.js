@@ -6,6 +6,10 @@ export const state = {
   isMobile: false,
   keys: {},
   mouse: { dx: 0, dy: 0 },
+  gamepadConnected: false,
+  inputMode: 'keyboard',  // 'keyboard' | 'gamepad' | 'touch'
+  isAiming: false,
+  gamepadWheelAngle: null,
   camera: { theta: 0, phi: 0.5, distance: 6 },
   isInVehicle: false,
   currentVehicle: null,
@@ -63,6 +67,7 @@ export const state = {
   dropPickups: [],
   weaponMesh: null,
   shopMenuOpen: false,
+  interiorShopOpen: false,
   shopMenuSelection: 0,
   // Ragdoll
   ragdoll: { active: false, vx: 0, vy: 0, vz: 0, rotX: 0, rotZ: 0, timer: 0, lethal: false },

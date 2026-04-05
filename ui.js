@@ -214,8 +214,13 @@ function openPhone() {
   state.ui.phoneOpen = true;
   phoneEl?.classList.add('phone-open');
   switchPhoneTab(phoneTab);
-  // Disable player input while phone is open (but game continues)
-  // We block keys by setting a flag checked by player update
+  // Update phone hint for current input mode
+  const hint = document.getElementById('phone-close-hint');
+  if (hint) {
+    hint.innerHTML = state.inputMode === 'gamepad'
+      ? 'LB / RB switch tabs &nbsp;|&nbsp; D-Pad navigate &nbsp;|&nbsp; Start close'
+      : '\u2190 \u2192 switch tabs &nbsp;|&nbsp; 1-4 jump &nbsp;|&nbsp; TAB / ESC close';
+  }
 }
 
 function closePhone() {
@@ -385,6 +390,7 @@ function updateRadioHighlight() {
 function selectRadioStation(idx) {
   switchRadio(idx);
   const popup = document.getElementById('radio-popup');
+  if (!popup) return;
   popup.textContent = '\uD83D\uDCFB ' + RADIO_STATIONS[idx];
   popup.classList.add('show');
   state.radioVisible = true;
@@ -527,7 +533,7 @@ function processAchievementQueue() {
 // ══════════════════════════════════════════════════════════════════════
 // 6. WEAPON WHEEL
 // ══════════════════════════════════════════════════════════════════════
-function openWeaponWheel() {
+export function openWeaponWheel() {
   if (state.isInVehicle) return;
   weaponWheelOpen = true;
   if (!weaponWheelEl) return;
@@ -535,7 +541,7 @@ function openWeaponWheel() {
   renderWeaponWheel();
 }
 
-function closeWeaponWheel() {
+export function closeWeaponWheel() {
   weaponWheelOpen = false;
   weaponWheelEl?.classList.remove('weapon-wheel-open');
 }
@@ -576,6 +582,27 @@ function renderWeaponWheel() {
       item.classList.add('ww-item-selected');
     });
   });
+
+  // Gamepad stick-based selection
+  if (state.inputMode === 'gamepad' && state.gamepadWheelAngle !== null) {
+    const stickAngle = state.gamepadWheelAngle;
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < count; i++) {
+      const itemAngle = (i / count) * Math.PI * 2 - Math.PI / 2;
+      let diff = stickAngle - itemAngle;
+      while (diff > Math.PI) diff -= 2 * Math.PI;
+      while (diff < -Math.PI) diff += 2 * Math.PI;
+      if (Math.abs(diff) < bestDist) {
+        bestDist = Math.abs(diff);
+        bestIdx = i;
+      }
+    }
+    weaponWheelSelected = bestIdx;
+    items.forEach((it, i) => {
+      it.classList.toggle('ww-item-selected', i === bestIdx);
+    });
+  }
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -628,6 +655,11 @@ function trackStats(dt) {
 // 8. MAIN UPDATE
 // ══════════════════════════════════════════════════════════════════════
 export function updateUI(dt) {
+  // Re-render weapon wheel while open for gamepad stick selection
+  if (weaponWheelOpen && state.inputMode === 'gamepad' && state.gamepadWheelAngle !== null) {
+    renderWeaponWheel();
+  }
+
   // Stats
   trackStats(dt);
 

@@ -71,7 +71,7 @@ export const TRAFFIC_GREEN_TIME = 12;
 export const TRAFFIC_YELLOW_TIME = 2;
 
 // NPC count
-export const NPC_COUNT = 80;
+export const NPC_COUNT = 150;
 
 // Gang zones
 export const GANG_ZONES = [

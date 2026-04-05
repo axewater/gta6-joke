@@ -236,8 +236,8 @@ export function tankShellSystem(dt) {
   const shells = state.tankShells;
   let count = shells.length;
 
-  const px = state.isInVehicle ? state.currentVehicle.x : state.player.x;
-  const pz = state.isInVehicle ? state.currentVehicle.z : state.player.z;
+  const px = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.x : state.player.x;
+  const pz = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.z : state.player.z;
 
   for (let i = count - 1; i >= 0; i--) {
     const s = shells[i];
@@ -272,8 +272,8 @@ export function missileSystem(dt) {
   const missiles = state.heliMissiles;
   let count = missiles.length;
 
-  const playerX = state.isInVehicle ? state.currentVehicle.x : state.player.x;
-  const playerZ = state.isInVehicle ? state.currentVehicle.z : state.player.z;
+  const playerX = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.x : state.player.x;
+  const playerZ = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.z : state.player.z;
   const playerY = state.player.y + 1;
 
   for (let i = count - 1; i >= 0; i--) {

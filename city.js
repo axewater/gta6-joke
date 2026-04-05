@@ -7,7 +7,7 @@ import {
   RAMP_WIDTH, RAMP_LENGTH, RAMP_HEIGHT,
 } from './constants.js';
 
-import { S, getDistrict, SPECIAL_BUILDINGS } from './city-constants.js';
+import { S, getDistrict, SPECIAL_BUILDINGS, DISTRICT_MAP } from './city-constants.js';
 import { pick, clampToBlock, addBuilding, pushAABB, addNeonSign } from './city-helpers.js';
 import { registerStaticMesh } from './geometry-merger.js';
 import { createSkyscraper, createLShapedBuilding } from './city-buildings-downtown.js';
@@ -23,10 +23,46 @@ import { createTimesSquare } from './city-times-square.js';
 const yieldFrame = () => new Promise(r => requestAnimationFrame(r));
 
 // ── Re-exports (backward compatibility) ─────────────────────────────────
-export { randomSidewalkPos } from './city-helpers.js';
+export { randomSidewalkPos, randomSidewalkPosNear } from './city-helpers.js';
 export { setupLighting, createOceanAndBeach, createPalmTrees, createClouds, createSkyDome, createMountains } from './city-environment.js';
 export { createTrafficLights, updateTrafficLights } from './city-traffic.js';
 export { createMoneyPickups, createGunStore } from './city-pickups.js';
+
+// ── Missing road segments (European-style irregular grid) ─────────────────
+export let missingRoadSegs = new Set();
+
+function computeMissingRoadSegments() {
+  const missing = new Set();
+
+  function prob(d1, d2) {
+    if (!d1 || !d2 || d1 === 'DT' || d2 === 'DT') return 0;
+    if (d1 === 'RES' && d2 === 'RES') return 0.30;
+    if (d1 === 'IND' && d2 === 'IND') return 0.22;
+    if (d1 === 'IND' || d2 === 'IND') return 0.18;
+    if (d1 === 'RES' || d2 === 'RES') return 0.12;
+    return 0.07; // COM-COM
+  }
+
+  // h:i:j — horizontal road i (1..GRID-1), block column j (0..GRID-1)
+  for (let i = 1; i < GRID; i++) {
+    for (let j = 0; j < GRID; j++) {
+      const p = prob(DISTRICT_MAP[i - 1]?.[j], DISTRICT_MAP[i]?.[j]);
+      if (p > 0 && (Math.abs(Math.sin(i * 13.7 + j * 7.3)) % 1) < p)
+        missing.add(`h:${i}:${j}`);
+    }
+  }
+
+  // v:j:i — vertical road j (1..GRID-1), block row i (0..GRID-1)
+  for (let j = 1; j < GRID; j++) {
+    for (let i = 0; i < GRID; i++) {
+      const p = prob(DISTRICT_MAP[i]?.[j - 1], DISTRICT_MAP[i]?.[j]);
+      if (p > 0 && (Math.abs(Math.sin(j * 11.3 + i * 5.7)) % 1) < p)
+        missing.add(`v:${j}:${i}`);
+    }
+  }
+
+  return missing;
+}
 
 // ── Ramp Generation ─────────────────────────────────────────────────────
 
@@ -157,92 +193,159 @@ export async function createCity() {
   const yellowMat = new THREE.MeshStandardMaterial({ color: 0xddcc00, roughness: 0.5 });
   const whiteMat = new THREE.MeshStandardMaterial({ color: 0xcccccc, roughness: 0.8 });
 
-  // Horizontal roads
+  // ── Compute which segments are absent (European-style dead ends) ────────
+  missingRoadSegs = computeMissingRoadSegments();
+
+  // ── Intersection squares — always present at every grid node ─────────
   for (let i = 0; i <= GRID; i++) {
-    const z = -HALF_CITY + i * CELL;
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(CITY_SIZE, ROAD), roadMat);
-    road.rotation.x = -Math.PI / 2;
-    road.position.set(0, 0.01, z);
-    scene.add(road);
-    registerStaticMesh(road, roadMat);
-
-    const puddle = new THREE.Mesh(new THREE.PlaneGeometry(CITY_SIZE, ROAD * 0.6), puddleMat);
-    puddle.rotation.x = -Math.PI / 2;
-    puddle.position.set(0, 0.02, z);
-    scene.add(puddle);
-    registerStaticMesh(puddle, puddleMat);
-
-    const centerLine = new THREE.Mesh(new THREE.PlaneGeometry(CITY_SIZE, 0.3), yellowMat);
-    centerLine.rotation.x = -Math.PI / 2;
-    centerLine.position.set(0, 0.02, z);
-    scene.add(centerLine);
-    registerStaticMesh(centerLine, yellowMat);
-
-    for (let d = -HALF_CITY; d < HALF_CITY; d += 8) {
-      const dash = new THREE.Mesh(new THREE.PlaneGeometry(4, 0.15), whiteMat);
-      dash.rotation.x = -Math.PI / 2;
-      dash.position.set(d + 2, 0.02, z + ROAD * 0.25);
-      scene.add(dash);
-      registerStaticMesh(dash, whiteMat);
-      const dash2 = dash.clone();
-      dash2.position.z = z - ROAD * 0.25;
-      scene.add(dash2);
-      registerStaticMesh(dash2, whiteMat);
+    for (let j = 0; j <= GRID; j++) {
+      const ix = -HALF_CITY + j * CELL;
+      const iz = -HALF_CITY + i * CELL;
+      const sq = new THREE.Mesh(new THREE.PlaneGeometry(ROAD, ROAD), roadMat);
+      sq.rotation.x = -Math.PI / 2;
+      sq.position.set(ix, 0.015, iz);
+      scene.add(sq);
+      registerStaticMesh(sq, roadMat);
+      const psq = new THREE.Mesh(new THREE.PlaneGeometry(ROAD * 0.6, ROAD * 0.6), puddleMat);
+      psq.rotation.x = -Math.PI / 2;
+      psq.position.set(ix, 0.025, iz);
+      scene.add(psq);
+      registerStaticMesh(psq, puddleMat);
     }
-
-    const sw1 = new THREE.Mesh(new THREE.BoxGeometry(CITY_SIZE, 0.3, 1.5), sidewalkMat);
-    sw1.position.set(0, 0.15, z + ROAD / 2 + 0.75);
-    sw1.receiveShadow = true;
-    scene.add(sw1);
-    registerStaticMesh(sw1, sidewalkMat);
-    const sw2 = sw1.clone();
-    sw2.position.z = z - ROAD / 2 - 0.75;
-    scene.add(sw2);
-    registerStaticMesh(sw2, sidewalkMat);
   }
 
-  // Vertical roads
+  // ── Horizontal road segments ──────────────────────────────────────────
+  for (let i = 0; i <= GRID; i++) {
+    const z = -HALF_CITY + i * CELL;
+    for (let j = 0; j < GRID; j++) {
+      if (missingRoadSegs.has(`h:${i}:${j}`)) continue;
+      const cx = -HALF_CITY + j * CELL + ROAD / 2 + BLOCK / 2;
+      const road = new THREE.Mesh(new THREE.PlaneGeometry(BLOCK, ROAD), roadMat);
+      road.rotation.x = -Math.PI / 2;
+      road.position.set(cx, 0.01, z);
+      scene.add(road);
+      registerStaticMesh(road, roadMat);
+      const puddle = new THREE.Mesh(new THREE.PlaneGeometry(BLOCK, ROAD * 0.6), puddleMat);
+      puddle.rotation.x = -Math.PI / 2;
+      puddle.position.set(cx, 0.02, z);
+      scene.add(puddle);
+      registerStaticMesh(puddle, puddleMat);
+      const centerLine = new THREE.Mesh(new THREE.PlaneGeometry(BLOCK, 0.3), yellowMat);
+      centerLine.rotation.x = -Math.PI / 2;
+      centerLine.position.set(cx, 0.02, z);
+      scene.add(centerLine);
+      registerStaticMesh(centerLine, yellowMat);
+      for (let d = cx - BLOCK / 2; d < cx + BLOCK / 2; d += 8) {
+        const dash = new THREE.Mesh(new THREE.PlaneGeometry(4, 0.15), whiteMat);
+        dash.rotation.x = -Math.PI / 2;
+        dash.position.set(d + 2, 0.02, z + ROAD * 0.25);
+        scene.add(dash);
+        registerStaticMesh(dash, whiteMat);
+        const dash2 = dash.clone();
+        dash2.position.z = z - ROAD * 0.25;
+        scene.add(dash2);
+        registerStaticMesh(dash2, whiteMat);
+      }
+      const sw1 = new THREE.Mesh(new THREE.BoxGeometry(BLOCK, 0.3, 1.5), sidewalkMat);
+      sw1.position.set(cx, 0.15, z + ROAD / 2 + 0.75);
+      sw1.receiveShadow = true;
+      scene.add(sw1);
+      registerStaticMesh(sw1, sidewalkMat);
+      const sw2 = sw1.clone();
+      sw2.position.z = z - ROAD / 2 - 0.75;
+      scene.add(sw2);
+      registerStaticMesh(sw2, sidewalkMat);
+    }
+  }
+
+  // ── Vertical road segments ────────────────────────────────────────────
   for (let j = 0; j <= GRID; j++) {
     const x = -HALF_CITY + j * CELL;
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(ROAD, CITY_SIZE), roadMat);
-    road.rotation.x = -Math.PI / 2;
-    road.position.set(x, 0.015, 0);
-    scene.add(road);
-    registerStaticMesh(road, roadMat);
-
-    const puddle = new THREE.Mesh(new THREE.PlaneGeometry(ROAD * 0.6, CITY_SIZE), puddleMat);
-    puddle.rotation.x = -Math.PI / 2;
-    puddle.position.set(x, 0.025, 0);
-    scene.add(puddle);
-    registerStaticMesh(puddle, puddleMat);
-
-    const centerLine = new THREE.Mesh(new THREE.PlaneGeometry(0.3, CITY_SIZE), yellowMat);
-    centerLine.rotation.x = -Math.PI / 2;
-    centerLine.position.set(x, 0.025, 0);
-    scene.add(centerLine);
-    registerStaticMesh(centerLine, yellowMat);
-
-    for (let d = -HALF_CITY; d < HALF_CITY; d += 8) {
-      const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 4), whiteMat);
-      dash.rotation.x = -Math.PI / 2;
-      dash.position.set(x + ROAD * 0.25, 0.025, d + 2);
-      scene.add(dash);
-      registerStaticMesh(dash, whiteMat);
-      const dash2 = dash.clone();
-      dash2.position.x = x - ROAD * 0.25;
-      scene.add(dash2);
-      registerStaticMesh(dash2, whiteMat);
+    for (let i = 0; i < GRID; i++) {
+      if (missingRoadSegs.has(`v:${j}:${i}`)) continue;
+      const cz = -HALF_CITY + i * CELL + ROAD / 2 + BLOCK / 2;
+      const road = new THREE.Mesh(new THREE.PlaneGeometry(ROAD, BLOCK), roadMat);
+      road.rotation.x = -Math.PI / 2;
+      road.position.set(x, 0.015, cz);
+      scene.add(road);
+      registerStaticMesh(road, roadMat);
+      const puddle = new THREE.Mesh(new THREE.PlaneGeometry(ROAD * 0.6, BLOCK), puddleMat);
+      puddle.rotation.x = -Math.PI / 2;
+      puddle.position.set(x, 0.025, cz);
+      scene.add(puddle);
+      registerStaticMesh(puddle, puddleMat);
+      const centerLine = new THREE.Mesh(new THREE.PlaneGeometry(0.3, BLOCK), yellowMat);
+      centerLine.rotation.x = -Math.PI / 2;
+      centerLine.position.set(x, 0.025, cz);
+      scene.add(centerLine);
+      registerStaticMesh(centerLine, yellowMat);
+      for (let d = cz - BLOCK / 2; d < cz + BLOCK / 2; d += 8) {
+        const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 4), whiteMat);
+        dash.rotation.x = -Math.PI / 2;
+        dash.position.set(x + ROAD * 0.25, 0.025, d + 2);
+        scene.add(dash);
+        registerStaticMesh(dash, whiteMat);
+        const dash2 = dash.clone();
+        dash2.position.x = x - ROAD * 0.25;
+        scene.add(dash2);
+        registerStaticMesh(dash2, whiteMat);
+      }
+      const sw1 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.3, BLOCK), sidewalkMat);
+      sw1.position.set(x + ROAD / 2 + 0.75, 0.15, cz);
+      sw1.receiveShadow = true;
+      scene.add(sw1);
+      registerStaticMesh(sw1, sidewalkMat);
+      const sw2 = sw1.clone();
+      sw2.position.x = x - ROAD / 2 - 0.75;
+      scene.add(sw2);
+      registerStaticMesh(sw2, sidewalkMat);
     }
+  }
 
-    const sw1 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.3, CITY_SIZE), sidewalkMat);
-    sw1.position.set(x + ROAD / 2 + 0.75, 0.15, 0);
-    sw1.receiveShadow = true;
-    scene.add(sw1);
-    registerStaticMesh(sw1, sidewalkMat);
-    const sw2 = sw1.clone();
-    sw2.position.x = x - ROAD / 2 - 0.75;
-    scene.add(sw2);
-    registerStaticMesh(sw2, sidewalkMat);
+  // ── Road barriers in non-DT areas (construction / dead-end blockers) ──
+  const barrierMat = new THREE.MeshStandardMaterial({ color: 0xFF8C00, roughness: 0.5 });
+  const barrierStripeMat = new THREE.MeshStandardMaterial({ color: 0xEEEEEE, roughness: 0.6 });
+  for (let i = 1; i < GRID; i++) {
+    for (let j = 0; j < GRID; j++) {
+      if (missingRoadSegs.has(`h:${i}:${j}`)) continue;
+      const d1 = DISTRICT_MAP[i - 1]?.[j], d2 = DISTRICT_MAP[i]?.[j];
+      if (!d1 || !d2 || d1 === 'DT' || d2 === 'DT') continue;
+      const p = (d1 === 'IND' || d2 === 'IND') ? 0.13 : 0.06;
+      if ((Math.abs(Math.sin(i * 17.3 + j * 31.7)) % 1) >= p) continue;
+      const cx = -HALF_CITY + j * CELL + ROAD / 2 + BLOCK / 2;
+      const bz = -HALF_CITY + i * CELL;
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.5, ROAD - 2), barrierMat);
+      bar.position.set(cx, 0.75, bz);
+      scene.add(bar);
+      registerStaticMesh(bar, barrierMat);
+      for (let s = 0; s < 4; s++) {
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.22, (ROAD - 2) * 0.14), barrierStripeMat);
+        stripe.position.set(cx, 0.2 + s * 0.37, bz);
+        scene.add(stripe);
+        registerStaticMesh(stripe, barrierStripeMat);
+      }
+    }
+  }
+  for (let j = 1; j < GRID; j++) {
+    for (let i = 0; i < GRID; i++) {
+      if (missingRoadSegs.has(`v:${j}:${i}`)) continue;
+      const d1 = DISTRICT_MAP[i]?.[j - 1], d2 = DISTRICT_MAP[i]?.[j];
+      if (!d1 || !d2 || d1 === 'DT' || d2 === 'DT') continue;
+      const p = (d1 === 'IND' || d2 === 'IND') ? 0.13 : 0.06;
+      if ((Math.abs(Math.sin(j * 19.7 + i * 23.3)) % 1) >= p) continue;
+      const bx = -HALF_CITY + j * CELL;
+      const cz = -HALF_CITY + i * CELL + ROAD / 2 + BLOCK / 2;
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(ROAD - 2, 1.5, 0.8), barrierMat);
+      bar.position.set(bx, 0.75, cz);
+      scene.add(bar);
+      registerStaticMesh(bar, barrierMat);
+      for (let s = 0; s < 4; s++) {
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry((ROAD - 2) * 0.14, 0.22, 0.82), barrierStripeMat);
+        stripe.position.set(bx, 0.2 + s * 0.37, cz);
+        scene.add(stripe);
+        registerStaticMesh(stripe, barrierStripeMat);
+      }
+    }
   }
 
   // ── District-aware building loop ──────────────────────────────────────

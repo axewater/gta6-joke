@@ -57,10 +57,7 @@ export function checkPlayerCarNpcCollision() {
     const dist = Math.sqrt(dx * dx + dz * dz);
 
     if (dist < v.halfW + 1.5) {
-      gnpc.dead = true;
-      gnpc.mesh.rotation.x = Math.PI / 2;
-      gnpc.respawnTimer = 15;
-      setTimeout(() => { gnpc.mesh.visible = false; }, 1000);
+      launchNpcRagdoll(gnpc, carSpeed, v.rotation);
       v.speed *= 0.9;
       state.cameraShake.intensity = 0.8;
       state.cameraShake.timer = 0.5;
@@ -77,64 +74,66 @@ export function checkStreetLightCollision() {
   const speed = Math.abs(v.speed);
   if (speed < 3) return;
 
-  // Street lights
+  // Street lights — use oriented bounding box so head-on hits register
+  const sinR = Math.sin(v.rotation), cosR = Math.cos(v.rotation);
   for (const sl of state.streetLights) {
     if (sl.destroyed) continue;
     const dx = sl.x - v.x;
     const dz = sl.z - v.z;
-    const dist = Math.sqrt(dx * dx + dz * dz);
-    if (dist < v.halfW + 0.5) {
-      if (!sl.damaged && speed < 10) {
-        // Light hit — tilt but don't break
-        sl.damaged = true;
-        sl.tiltAngle = 0.3 + Math.random() * 0.2;
-        sl.fallDirX = Math.sin(v.rotation);
-        sl.fallDirZ = Math.cos(v.rotation);
-        v.speed *= 0.9;
-        state.cameraShake.intensity = 0.3;
-        state.cameraShake.timer = 0.15;
-      } else {
-        // Hard hit — break and fall
-        sl.destroyed = true;
-        sl.aabb.destroyed = true;
-        sl.fallDirX = Math.sin(v.rotation);
-        sl.fallDirZ = Math.cos(v.rotation);
-        sl.fallTimer = 0;
-        v.speed *= 0.85;
-        state.cameraShake.intensity = 0.5;
-        state.cameraShake.timer = 0.25;
-      }
+    // Transform pole centre into vehicle-local space
+    const localFwd = dx * sinR + dz * cosR;
+    const localSide = dx * cosR - dz * sinR;
+    if (Math.abs(localFwd) >= v.halfD + 0.5 || Math.abs(localSide) >= v.halfW + 0.5) continue;
+    if (!sl.damaged && speed < 10) {
+      // Light hit — tilt but don't break
+      sl.damaged = true;
+      sl.tiltAngle = 0.3 + Math.random() * 0.2;
+      sl.fallDirX = Math.sin(v.rotation);
+      sl.fallDirZ = Math.cos(v.rotation);
+      v.speed *= 0.9;
+      state.cameraShake.intensity = 0.3;
+      state.cameraShake.timer = 0.15;
+    } else {
+      // Hard hit — break and fall
+      sl.destroyed = true;
+      sl.aabb.destroyed = true;
+      sl.fallDirX = Math.sin(v.rotation);
+      sl.fallDirZ = Math.cos(v.rotation);
+      sl.fallTimer = 0;
+      v.speed *= 0.85;
+      state.cameraShake.intensity = 0.5;
+      state.cameraShake.timer = 0.25;
     }
   }
 
-  // Traffic lights
+  // Traffic lights — OBB check same as street lights
   for (const tl of state.trafficLights) {
     if (tl.destroyed) continue;
     const dx = tl.px - v.x;
     const dz = tl.pz - v.z;
-    const dist = Math.sqrt(dx * dx + dz * dz);
-    if (dist < v.halfW + 0.4) {
-      if (!tl.damaged && speed < 10) {
-        // Light hit — tilt but don't break
-        tl.damaged = true;
-        tl.tiltAngle = 0.25 + Math.random() * 0.2;
-        tl.fallDirX = Math.sin(v.rotation);
-        tl.fallDirZ = Math.cos(v.rotation);
-        v.speed *= 0.9;
-        state.cameraShake.intensity = 0.3;
-        state.cameraShake.timer = 0.15;
-      } else {
-        // Hard hit — break and fall
-        tl.destroyed = true;
-        tl.aabb.destroyed = true;
-        tl.fallDirX = Math.sin(v.rotation);
-        tl.fallDirZ = Math.cos(v.rotation);
-        tl.fallTimer = 0;
-        v.speed *= 0.8;
-        state.cameraShake.intensity = 0.6;
-        state.cameraShake.timer = 0.3;
-        applyVehicleDamage(v, 5);
-      }
+    const localFwdTL = dx * sinR + dz * cosR;
+    const localSideTL = dx * cosR - dz * sinR;
+    if (Math.abs(localFwdTL) >= v.halfD + 0.4 || Math.abs(localSideTL) >= v.halfW + 0.4) continue;
+    if (!tl.damaged && speed < 10) {
+      // Light hit — tilt but don't break
+      tl.damaged = true;
+      tl.tiltAngle = 0.25 + Math.random() * 0.2;
+      tl.fallDirX = Math.sin(v.rotation);
+      tl.fallDirZ = Math.cos(v.rotation);
+      v.speed *= 0.9;
+      state.cameraShake.intensity = 0.3;
+      state.cameraShake.timer = 0.15;
+    } else {
+      // Hard hit — break and fall
+      tl.destroyed = true;
+      tl.aabb.destroyed = true;
+      tl.fallDirX = Math.sin(v.rotation);
+      tl.fallDirZ = Math.cos(v.rotation);
+      tl.fallTimer = 0;
+      v.speed *= 0.8;
+      state.cameraShake.intensity = 0.6;
+      state.cameraShake.timer = 0.3;
+      applyVehicleDamage(v, 5);
     }
   }
 }

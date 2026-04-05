@@ -110,9 +110,11 @@ export function updateHUD() {
     const gs = state.gunStore;
     const dx = gs.x - state.player.x, dz = gs.z - state.player.z;
     if (dx * dx + dz * dz < 25) {
-      weaponEl.innerHTML = state.isMobile
-        ? '\uD83D\uDCB0 Tap $ to open SHOP'
-        : '\uD83D\uDCB0 Press F to open SHOP';
+      weaponEl.innerHTML = state.inputMode === 'gamepad'
+        ? '\uD83D\uDCB0 Press (X) to open SHOP'
+        : state.isMobile
+          ? '\uD83D\uDCB0 Tap $ to open SHOP'
+          : '\uD83D\uDCB0 Press F to open SHOP';
     }
   }
 
@@ -147,7 +149,7 @@ export function updateHUD() {
       }
     } else {
       npcHealthBarEl.style.display = 'none';
-      if (target && target.lastHitTime && (state.elapsedTime - target.lastHitTime) >= 4) {
+      if (target && (target.alive === false || target.dead || (target.lastHitTime && (state.elapsedTime - target.lastHitTime) >= 4))) {
         state.combatTarget = null;
       }
     }

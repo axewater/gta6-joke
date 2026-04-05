@@ -11,7 +11,7 @@ import { randomSidewalkPos } from './city.js';
 import { spawnTrafficCar } from './vehicles.js';
 import { applyVehicleDamage } from './vehicle-damage.js';
 import { playerBulletPool, policeBulletPool, gangBulletPool, tireSmokePool, tankShellPool, missilePool, idleSmokePool } from './object-pool.js';
-import { getSprintMultiplier, initInventory as resetInventory } from './inventory.js';
+import { getSprintMultiplier, initInventory as resetInventory, applyPlayerDamage } from './inventory.js';
 import { showNotification, notifyCarStolen, notifyKill, notifyWasted, notifyRespawn, notifyMoneyCollected, notifyWantedIncrease } from './ui.js';
 
 // ── Crime System ────────────────────────────────────────────────────────
@@ -60,6 +60,48 @@ export function updatePlayer(dt) {
   if (state.ragdoll.active) return; // ragdoll handles movement
 
   const p = state.player;
+
+  // ── Exit Roll (thrown from a moving vehicle) ──────────────────────────
+  if (p.exitRoll) {
+    const roll = p.exitRoll;
+
+    const preX = p.x, preZ = p.z;
+    p.x += roll.vx * dt;
+    p.z += roll.vz * dt;
+
+    // Building collision — wall impact adds extra damage at speed
+    const corrected = collideAABB(p.x, p.z, 0.25, 0.15);
+    if (corrected.x !== p.x || corrected.z !== p.z) {
+      const hitSpeed = Math.sqrt(roll.vx * roll.vx + roll.vz * roll.vz);
+      if (hitSpeed > 3) applyPlayerDamage(hitSpeed * 2.0);
+      roll.vx = 0; roll.vz = 0;
+    }
+    p.x = corrected.x; p.z = corrected.z;
+
+    // Friction: velocity decays to ~5% in 1 second
+    const friction = 1 - Math.min(3 * dt, 1);
+    roll.vx *= friction;
+    roll.vz *= friction;
+
+    // Tumble animation — rotate around axis perpendicular to travel (rolling-pin style)
+    const rollSpeed = Math.sqrt(roll.vx * roll.vx + roll.vz * roll.vz);
+    if (rollSpeed > 0.01) {
+      const nx = roll.vx / rollSpeed, nz = roll.vz / rollSpeed;
+      const delta = rollSpeed * dt * 2.0;
+      p.mesh.rotation.x += nz * delta;   // forward travel → X rotation
+      p.mesh.rotation.z -= nx * delta;   // sideways travel → Z rotation
+    }
+    p.mesh.position.set(p.x, 0, p.z);
+
+    roll.timer -= dt;
+    if (roll.timer <= 0 || (roll.vx * roll.vx + roll.vz * roll.vz) < 1) {
+      p.exitRoll = null;
+      p.mesh.rotation.x = 0;
+      p.mesh.rotation.z = 0;
+    }
+    return;
+  }
+
   const k = state.keys;
 
   let moveX = 0, moveZ = 0;
@@ -76,7 +118,8 @@ export function updatePlayer(dt) {
   if (len > 0) { moveX /= len; moveZ /= len; }
 
   const sprint = (k['ShiftLeft'] || k['ShiftRight']) ? getSprintMultiplier() : 1;
-  const speed = PLAYER_SPEED * sprint;
+  const aimMult = state.isAiming ? 0.5 : 1.0;
+  const speed = PLAYER_SPEED * sprint * aimMult;
 
   p.x += moveX * speed * dt;
   p.z += moveZ * speed * dt;
@@ -94,12 +137,49 @@ export function updatePlayer(dt) {
   const corrected = collideAABB(p.x, p.z, 0.25, 0.15);
   p.x = corrected.x; p.z = corrected.z;
 
+  // ── Vehicle collision (OBB pushout) ────────────────────────────────────
+  const PH = 0.4; // player half-extent (radius for OBB test)
+  const allVehicles = state.vehicles.concat(state.trafficCars, state.policeCars);
+  for (const v of allVehicles) {
+    if (v.isExploded) continue;
+    const cosR = Math.cos(-v.rotation), sinR = Math.sin(-v.rotation);
+    const dx = p.x - v.x, dz = p.z - v.z;
+    const lx = dx * cosR - dz * sinR;
+    const lz = dx * sinR + dz * cosR;
+    const hw = v.halfW + PH, hd = v.halfD + PH;
+    if (Math.abs(lx) < hw && Math.abs(lz) < hd) {
+      const ox = hw - Math.abs(lx), oz = hd - Math.abs(lz);
+      let plx = 0, plz = 0;
+      if (ox < oz) plx = Math.sign(lx) * ox;
+      else         plz = Math.sign(lz) * oz;
+      p.x += plx * cosR + plz * sinR;
+      p.z += plx * -sinR + plz * cosR;
+    }
+  }
+
   // Drowning in ocean
   if (p.z > HALF_CITY + 72 * WORLD_SCALE) {
     state.health -= 30 * dt;
   }
 
   p.mesh.position.set(p.x, p.y, p.z);
+
+  // ── NPC push (Assassin's Creed style) ──────────────────────────────
+  // Nudge nearby NPCs out of the player's way so the player doesn't walk
+  // through them. Only alive, non-ragdoll NPCs are pushed.
+  const PUSH_RADIUS = 1.2;
+  const PUSH_STRENGTH = 6.0;
+  for (const npc of state.npcs) {
+    if (!npc.alive || npc.ragdoll) continue;
+    const ndx = npc.x - p.x, ndz = npc.z - p.z;
+    const ndist = Math.sqrt(ndx * ndx + ndz * ndz);
+    if (ndist < PUSH_RADIUS && ndist > 0.01) {
+      const overlap = PUSH_RADIUS - ndist;
+      npc.x += (ndx / ndist) * overlap * PUSH_STRENGTH * dt;
+      npc.z += (ndz / ndist) * overlap * PUSH_STRENGTH * dt;
+      if (npc.mesh) npc.mesh.position.set(npc.x, npc.mesh.position.y, npc.z);
+    }
+  }
 
   const curRotY = len > 0.1 ? Math.atan2(moveX, moveZ) : p.mesh.rotation.y;
   if (len > 0.1) {
@@ -405,11 +485,9 @@ function updateIdleAnimation(p, dt) {
           while (idle.smokeParticles.length < Math.min(spawnCount, 8)) {
             const sp = idleSmokePool.acquire();
             if (!sp) break;
-            // Position at mouth
-            const worldPos = new THREE.Vector3();
-            p.neckPivot.getWorldPosition(worldPos);
-            worldPos.y -= 0.1;
-            worldPos.z += 0.2;
+            // Position at mouth (headGroup is at y=0.4 on neckPivot, mouth at y=-0.12 z=0.3 in headGroup)
+            const worldPos = new THREE.Vector3(0, 0.28, 0.3);
+            p.neckPivot.localToWorld(worldPos);
             sp.position.copy(worldPos);
             sp.scale.set(0.5, 0.5, 0.5);
             sp.material.opacity = 0.4;
@@ -417,7 +495,8 @@ function updateIdleAnimation(p, dt) {
               vx: (Math.random() - 0.5) * 0.3,
               vy: 0.3 + Math.random() * 0.3,
               vz: (Math.random() - 0.5) * 0.3,
-              life: 1.5
+              life: 1.5,
+              maxLife: 1.5
             };
             idle.smokeParticles.push(sp);
           }
@@ -660,6 +739,7 @@ export function updateVehicle(dt) {
 export function handleVehicleToggle() {
   if (state.isInVehicle) {
     const v = state.currentVehicle;
+    const exitSpeed = Math.abs(v.speed);
     const perpX = Math.cos(v.rotation);
     const perpZ = -Math.sin(v.rotation);
     state.player.x = v.x + perpX * 3;
@@ -670,6 +750,27 @@ export function handleVehicleToggle() {
     state.isInVehicle = false;
     state.currentVehicle = null;
     state.camera.distance = 6;
+
+    // Rolling exit — applies to speeds above a walking threshold
+    if (exitSpeed > 6) {
+      // Inherit forward velocity mostly; flung slightly outward
+      const fwdX = Math.sin(v.rotation) * v.speed;
+      const fwdZ = Math.cos(v.rotation) * v.speed;
+      const exitVx = fwdX * 0.75 + perpX * exitSpeed * 0.25;
+      const exitVz = fwdZ * 0.75 + perpZ * exitSpeed * 0.25;
+
+      // Damage scales with speed: survivable low-speed bail, potentially lethal at high speed
+      applyPlayerDamage(exitSpeed * 1.0);
+
+      state.cameraShake.intensity = Math.min(exitSpeed * 0.04, 2.0);
+      state.cameraShake.timer = 0.6;
+
+      state.player.exitRoll = {
+        vx: exitVx,
+        vz: exitVz,
+        timer: 0.8 + exitSpeed * 0.02,
+      };
+    }
   } else {
     let nearest = null, nearestDist = 5.5, isCarjack = false;
 

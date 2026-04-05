@@ -74,8 +74,8 @@ function createHelicopterMesh() {
 // ── Spawn Helicopter ────────────────────────────────────────────────────
 function spawnHelicopter() {
   const { group, rotorHub, tailRotorHub } = createHelicopterMesh();
-  const playerX = state.isInVehicle ? state.currentVehicle.x : state.player.x;
-  const playerZ = state.isInVehicle ? state.currentVehicle.z : state.player.z;
+  const playerX = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.x : state.player.x;
+  const playerZ = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.z : state.player.z;
   group.position.set(playerX + 30, 45, playerZ);
   scene.add(group);
 
@@ -111,8 +111,8 @@ export function updateHelicopter(dt) {
   if (!state.helicopter) return;
 
   const heli = state.helicopter;
-  const playerX = state.isInVehicle ? state.currentVehicle.x : state.player.x;
-  const playerZ = state.isInVehicle ? state.currentVehicle.z : state.player.z;
+  const playerX = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.x : state.player.x;
+  const playerZ = (state.isInVehicle && state.currentVehicle) ? state.currentVehicle.z : state.player.z;
 
   // Orbit player
   heli.orbitAngle += dt * 0.5;

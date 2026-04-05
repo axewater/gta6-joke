@@ -315,12 +315,21 @@ function showQuestDialog(def) {
   state.quests.dialogQuest = def;
   const el = document.getElementById('quest-dialog');
   if (!el) return;
-  document.getElementById('quest-dialog-title').textContent = def.title;
-  document.getElementById('quest-dialog-desc').textContent = def.description;
+  const titleEl = document.getElementById('quest-dialog-title');
+  const descEl = document.getElementById('quest-dialog-desc');
+  const rewardEl = document.getElementById('quest-dialog-reward');
+  if (!titleEl || !descEl || !rewardEl) return;
+  titleEl.textContent = def.title;
+  descEl.textContent = def.description;
   const rewardText = [];
   if (def.rewards.money) rewardText.push('$' + def.rewards.money);
   if (def.rewards.weapon) rewardText.push(def.rewards.weapon);
-  document.getElementById('quest-dialog-reward').textContent = 'Reward: ' + rewardText.join(', ');
+  rewardEl.textContent = 'Reward: ' + rewardText.join(', ');
+  // Update button labels for current input mode
+  const acceptBtn = document.getElementById('quest-btn-accept');
+  const declineBtn = document.getElementById('quest-btn-decline');
+  if (acceptBtn) acceptBtn.textContent = state.inputMode === 'gamepad' ? '(A) ACCEPT' : '[Q] ACCEPT';
+  if (declineBtn) declineBtn.textContent = state.inputMode === 'gamepad' ? '(B) DECLINE' : '[ESC] DECLINE';
   el.style.display = 'flex';
 }
 
@@ -818,7 +827,9 @@ export function updateQuests(dt) {
       const dx = g.x - pp.x, dz = g.z - pp.z;
       if (dx * dx + dz * dz < 25) {
         showPrompt = true;
-        showInteractPrompt(true, state.isMobile ? 'Tap Q to talk to ' + g.name : 'Press Q to talk to ' + g.name);
+        const prefix = state.inputMode === 'gamepad' ? 'Press (R3) to talk to '
+          : state.isMobile ? 'Tap Q to talk to ' : 'Press Q to talk to ';
+        showInteractPrompt(true, prefix + g.name);
         break;
       }
     }

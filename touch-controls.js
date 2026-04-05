@@ -1,6 +1,6 @@
 import { state } from './state.js';
 import { handleVehicleToggle } from './player.js';
-import { fireWeapon } from './inventory.js';
+import { fireWeapon, buyWeapon } from './inventory.js';
 
 let cameraTouchId = null;
 let lastTouchX = 0;
@@ -140,13 +140,11 @@ export function initTouchControls() {
 
   buyBtn.addEventListener('touchstart', (e) => {
     e.preventDefault();
-    if (state.isDead || state.isInVehicle || !state.gunStore || state.hasGun) return;
+    if (state.isDead || state.isInVehicle || !state.gunStore) return;
     const gs = state.gunStore;
     const dx = gs.x - state.player.x, dz = gs.z - state.player.z;
-    if (dx * dx + dz * dz < 25 && state.money >= 200) {
-      state.money -= 200;
-      state.hasGun = true;
-      document.getElementById('weapon').innerHTML = '&#128299; PISTOL';
+    if (dx * dx + dz * dz < 25) {
+      buyWeapon('pistol');
     }
   }, { passive: false });
 }

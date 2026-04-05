@@ -321,6 +321,15 @@ export function addNeonSign(cx, cz, w, d, height, bounds, chance) {
   state.neonPointLights.push(pl);
 }
 
+export function randomSidewalkPosNear(px, pz, minDist = 60, maxDist = 200) {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const pos = randomSidewalkPos();
+    const d = Math.abs(pos.x - px) + Math.abs(pos.z - pz);
+    if (d >= minDist && d <= maxDist) return pos;
+  }
+  return randomSidewalkPos(); // fallback if rejection sampling fails
+}
+
 export function randomSidewalkPos() {
   // Pick a road line (perpendicular) and a block segment (parallel).
   // The along-road coordinate is clamped within the block so objects

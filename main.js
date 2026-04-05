@@ -29,6 +29,7 @@ import { updateElevators } from './city-buildings-downtown.js';
 import { updateTimesSquareSigns } from './city-times-square.js';
 import { initAudio, updateAudio } from './audio.js';
 import { initQuests, updateQuests } from './quests.js';
+import { initGamepad, updateGamepad, updateControlsHint } from './gamepad.js';
 
 let clock;
 
@@ -145,14 +146,23 @@ async function init() {
   // Mobile detection
   state.isMobile = (('ontouchstart' in window) || (navigator.maxTouchPoints > 0))
     && window.matchMedia('(pointer: coarse)').matches;
+  state.inputMode = state.isMobile ? 'touch' : 'keyboard';
+
+  // Gamepad
+  initGamepad();
 
   // Input
-  document.addEventListener('keydown', e => { state.keys[e.code] = true; });
+  document.addEventListener('keydown', e => {
+    state.keys[e.code] = true;
+    // Only switch input mode on real keyboard events (not synthetic from gamepad)
+    if (e.isTrusted && state.inputMode !== 'keyboard') state.inputMode = 'keyboard';
+  });
   document.addEventListener('keyup', e => { state.keys[e.code] = false; });
   document.addEventListener('mousemove', e => {
     if (document.pointerLockElement) {
       state.mouse.dx += e.movementX;
       state.mouse.dy += e.movementY;
+      if (state.inputMode !== 'keyboard') state.inputMode = 'keyboard';
     }
   });
 
@@ -200,18 +210,44 @@ async function init() {
     if (e.code === 'KeyE' && !state.isDead && !isPhoneOpen()) handleVehicleToggle();
   });
 
-  // ── Starting engine (2/3): first render ────────────────────────────────
-  // Disable the expensive post-processing passes so this warmup render only
-  // compiles the basic pipeline shaders. Bloom + SMAA compile on the first
-  // game-loop frame instead, where the browser won't show a slow-script dialog.
-  status.textContent = 'Starting engine... (2/3) rendering first frame...';
-  bar.style.width = '98%';
-  await yieldFrame();
+  // ── Starting engine (2/3): staged warmup ────────────────────────────────
+  // Break the first render into 4 stages with yields between each so the
+  // browser never sees a single long-running frame during GPU warmup.
   state.bloomPass.enabled = false;
   state.smaaPass.enabled = false;
+
+  // Stage 1: Render scene WITHOUT shadows (compiles geometry/material shaders)
+  status.textContent = 'Starting engine... (2/3) compiling scene...';
+  bar.style.width = '96%';
+  await yieldFrame();
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = false;
   composer.render();
+  await yieldFrame();
+
+  // Stage 2: Render WITH shadows (generates 4096x4096 shadow map)
+  status.textContent = 'Starting engine... (2/3) computing shadows...';
+  bar.style.width = '97%';
+  await yieldFrame();
+  renderer.shadowMap.autoUpdate = true;
+  renderer.shadowMap.needsUpdate = true;
+  composer.render();
+  await yieldFrame();
+
+  // Stage 3: Warm up bloom shaders
+  status.textContent = 'Starting engine... (2/3) initializing bloom...';
+  bar.style.width = '98%';
+  await yieldFrame();
   state.bloomPass.enabled = true;
+  composer.render();
+  await yieldFrame();
+
+  // Stage 4: Warm up SMAA shaders
+  status.textContent = 'Starting engine... (2/3) initializing anti-aliasing...';
+  bar.style.width = '99%';
+  await yieldFrame();
   state.smaaPass.enabled = true;
+  composer.render();
   await yieldFrame();
 
   // ── Starting engine (3/3): launch ──────────────────────────────────────
@@ -248,6 +284,9 @@ async function init() {
   }
 
   // ── Register all systems ──────────────────────────────────────────────
+  // Input polling (runs first so state.keys are set before gameplay reads them)
+  registerSystem('gamepad', (dt) => { updateGamepad(dt); updateControlsHint(); });
+
   // Priority 0: Player movement (disabled while phone is open)
   registerSystem('playerMovement', (dt) => {
     if (isPhoneOpen()) return;

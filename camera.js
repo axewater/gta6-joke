@@ -8,7 +8,13 @@ const _lookTarget = new THREE.Vector3();
 
 export function updateCamera(dt) {
   state.camera.theta -= state.mouse.dx * 0.003;
-  state.camera.phi = Math.max(0.1, Math.min(1.4, state.camera.phi + state.mouse.dy * 0.003));
+  const phiMax = state.isAiming ? 1.0 : 1.4;
+  state.camera.phi = Math.max(0.1, Math.min(phiMax, state.camera.phi + state.mouse.dy * 0.003));
+
+  // Smooth aim mode camera distance transition
+  const baseDist = state.isInVehicle ? 9 : 6;
+  const targetDist = state.isAiming ? 3.0 : baseDist;
+  state.camera.distance += (targetDist - state.camera.distance) * Math.min(8 * dt, 1);
 
   const target = state.isInVehicle
     ? _lookTarget.set(state.currentVehicle.x, 1.5, state.currentVehicle.z)

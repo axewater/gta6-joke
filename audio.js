@@ -309,8 +309,8 @@ function stopRain() {
 
 function updateRainAudio(dt) {
   if (!rainRunning || !rainGain) return;
-  const target = state.rainActive ? 0.12 : 0;
-  rainGain.gain.value += (target - rainGain.gain.value) * Math.min(1, dt * 2);
+  const target = state.rainActive ? 0.04 : 0;
+  rainGain.gain.value += (target - rainGain.gain.value) * Math.min(1, dt * 0.8);
 
   // If volume is near zero and rain is off, stop to save resources
   if (!state.rainActive && rainGain.gain.value < 0.001) {
