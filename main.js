@@ -301,12 +301,13 @@ async function init() {
     if (state.isInVehicle) {
       updateVehicle(dt);
       checkPlayerCarNpcCollision();
-      checkCarCarCollisions();
       checkStreetLightCollision();
     } else {
       updatePlayer(dt);
       updateRagdoll(dt);
     }
+    // Traffic-to-traffic + player car collisions (runs always)
+    checkCarCarCollisions();
   });
 
   // Priority 1: Physics & collisions
@@ -336,6 +337,56 @@ async function init() {
   registerSystem('trafficAI', (dt) => updateTrafficCars(dt), aiInterval);
   registerSystem('trafficLights', (dt) => updateTrafficLights(dt), aiInterval);
   registerSystem('gangAI', (dt) => updateGangNPCs(dt), aiInterval);
+
+  // Priority 3b: Visual interpolation (runs every frame to smooth AI-throttled movement)
+  if (aiInterval > 1) {
+    registerSystem('aiInterpolation', () => {
+      // Interpolate NPC positions
+      for (const npc of state.npcs) {
+        if (!npc.alive || (npc.ragdoll && npc.ragdoll.active)) continue;
+        if (npc._prevX === undefined) {
+          npc.mesh.position.set(npc.x, 0, npc.z);
+          continue;
+        }
+        npc._lerpStep++;
+        const alpha = Math.min(npc._lerpStep / aiInterval, 1);
+        npc.mesh.position.x = npc._prevX + (npc.x - npc._prevX) * alpha;
+        npc.mesh.position.z = npc._prevZ + (npc.z - npc._prevZ) * alpha;
+      }
+
+      // Interpolate traffic car positions and rotation
+      for (const car of state.trafficCars) {
+        if (car._prevX === undefined) {
+          car.mesh.position.set(car.x, 0, car.z);
+          car.mesh.rotation.y = car.rotation;
+          continue;
+        }
+        car._lerpStep++;
+        const alpha = Math.min(car._lerpStep / aiInterval, 1);
+        car.mesh.position.x = car._prevX + (car.x - car._prevX) * alpha;
+        car.mesh.position.z = car._prevZ + (car.z - car._prevZ) * alpha;
+        // Smooth rotation with angle wrapping
+        let dRot = car.rotation - car._prevRotation;
+        if (dRot > Math.PI) dRot -= Math.PI * 2;
+        if (dRot < -Math.PI) dRot += Math.PI * 2;
+        car.mesh.rotation.y = car._prevRotation + dRot * alpha;
+      }
+
+      // Interpolate gang NPC positions
+      for (const gnpc of state.gangNpcs) {
+        if (gnpc.dead || (gnpc.ragdoll && gnpc.ragdoll.active)) continue;
+        if (gnpc._prevX === undefined) {
+          gnpc.mesh.position.set(gnpc.x, 0, gnpc.z);
+          continue;
+        }
+        gnpc._lerpStep++;
+        const alpha = Math.min(gnpc._lerpStep / aiInterval, 1);
+        gnpc.mesh.position.x = gnpc._prevX + (gnpc.x - gnpc._prevX) * alpha;
+        gnpc.mesh.position.z = gnpc._prevZ + (gnpc.z - gnpc._prevZ) * alpha;
+      }
+    });
+  }
+
   registerSystem('grassCulling', () => updateGrassCulling(), 3);
   registerSystem('spatialGrid', () => {
     if (state.spatialGrid) {

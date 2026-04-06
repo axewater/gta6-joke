@@ -409,10 +409,10 @@ function updateIdleAnimation(p, dt) {
       }
       if (idle.smokeTimer >= 0.4 && !idle.cigMesh && p.rightHand) {
         const cigGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.2, 4);
-        cigGeo.rotateX(Math.PI / 2);
+        cigGeo.rotateX(-Math.PI / 2);
         const cigMat = new THREE.MeshStandardMaterial({ color: 0xddccaa, roughness: 0.8 });
         idle.cigMesh = new THREE.Mesh(cigGeo, cigMat);
-        idle.cigMesh.position.set(0, -0.05, 0.1);
+        idle.cigMesh.position.set(0, -0.05, 0.2);
         p.rightHand.add(idle.cigMesh);
 
         const glowGeo = new THREE.SphereGeometry(0.02, 4, 4);
@@ -420,7 +420,7 @@ function updateIdleAnimation(p, dt) {
           color: 0xff4400, emissive: 0xff4400, emissiveIntensity: 1.0
         });
         idle.cigGlowMesh = new THREE.Mesh(glowGeo, glowMat);
-        idle.cigGlowMesh.position.set(0, -0.05, 0.2);
+        idle.cigGlowMesh.position.set(0, -0.05, 0.3);
         idle.cigGlowMesh.visible = false;
         p.rightHand.add(idle.cigGlowMesh);
       }
@@ -708,12 +708,34 @@ export function updateVehicle(dt) {
   v.mesh.rotation.y = v.rotation;
   v.mesh.rotation.x = v.pitchAngle;
 
-  // Keep player visible and positioned on motorcycle seat
-  // Seat is at local y=0.95 × scale 1.5 = 1.425 world; player hips are 0.55 above mesh root
+  // Keep player visible and positioned on vehicle seat
   if (state.player.ridingBike) {
-    state.player.mesh.position.set(v.x, v.vehicleY + 0.875, v.z);
+    // Motorcycle: seat at local y=0.95 × scaleY 1.2 = 1.14 world
+    // Raise player so they sit ON the bike, not inside it
+    state.player.mesh.position.set(v.x, v.vehicleY + 0.85, v.z);
     state.player.mesh.rotation.y = v.rotation;
     state.player.mesh.rotation.x = v.pitchAngle;
+  } else if (state.player.drivingCar) {
+    // Car: position player at driver seat (left side, offset from vehicle center)
+    const sinR = Math.sin(v.rotation), cosR = Math.cos(v.rotation);
+    // Driver sits left of center (-0.45 local X), at seat height
+    const localX = -0.45, localZ = 0.1;
+    const wx = v.x + localX * cosR * (v.mesh.scale.x || 1) - localZ * sinR * (v.mesh.scale.z || 1);
+    const wz = v.z + localX * sinR * (v.mesh.scale.x || 1) + localZ * cosR * (v.mesh.scale.z || 1);
+    // Position player root so head sits at window level (lower body hidden by car panels)
+    // Player head center is ~1.625 world units above root.y
+    let driverRootY;
+    switch (v.vehicleType) {
+      case 'sports':      driverRootY = -0.52; break;  // low cabin
+      case 'convertible': driverRootY = -0.32; break;  // no roof, head above door line
+      case 'pickup':      driverRootY = 0.28; break;   // tall cab
+      case 'suv':         driverRootY = 0.22; break;   // tall cab
+      case 'van':         driverRootY = 0.08; break;   // tall cab
+      default:            driverRootY = -0.28; break;   // sedan
+    }
+    state.player.mesh.position.set(wx, v.vehicleY + driverRootY, wz);
+    state.player.mesh.rotation.y = v.rotation;
+    state.player.mesh.rotation.x = 0;
   }
 
   const wheelSpin = v.speed * dt * 3;
@@ -756,10 +778,14 @@ export function handleVehicleToggle() {
     state.player.mesh.visible = true;
     state.player.mesh.position.set(state.player.x, 0, state.player.z);
     state.player.mesh.rotation.x = 0;
-    if (state.player.ridingBike) {
+    if (state.player.ridingBike || state.player.drivingCar) {
       state.player.ridingBike = false;
+      state.player.drivingCar = false;
       resetPlayerPose(state.player);
     }
+    // Restore NPC driver visibility if the vehicle had one
+    const exitV = state.currentVehicle;
+    if (exitV && exitV.driver) exitV.driver.mesh.visible = true;
     state.isInVehicle = false;
     state.currentVehicle = null;
     state.camera.distance = 6;
@@ -816,13 +842,15 @@ export function handleVehicleToggle() {
       // Entering own (non-traffic) vehicle — immediate entry
       state.isInVehicle = true;
       state.currentVehicle = nearest;
+      // Hide any existing NPC driver
+      if (nearest.driver) nearest.driver.mesh.visible = false;
       if (nearest.vehicleType === 'motorcycle') {
         state.player.ridingBike = true;
         applyMotorcyclePose(state.player);
-        // Hide motorcycle's driver if somehow present
-        if (nearest.driver) nearest.driver.mesh.visible = false;
       } else {
-        state.player.mesh.visible = false;
+        // Player visible seated in car (interiors now visible through window cutouts)
+        state.player.drivingCar = true;
+        applySeatedDrivingPose(state.player);
       }
       state.camera.distance = 9;
       showRadioPopup();
@@ -830,21 +858,40 @@ export function handleVehicleToggle() {
   }
 }
 
-// ── Motorcycle rider pose helpers ──────────────────────────────────────
+// ── Vehicle rider pose helpers ────────────────────────────────────────
 function applyMotorcyclePose(p) {
-  if (p.torso)     p.torso.rotation.x     = -0.35;
-  if (p.leftArm)   p.leftArm.rotation.x   = -0.9;
-  if (p.rightArm)  p.rightArm.rotation.x  = -0.9;
-  if (p.leftLeg)   p.leftLeg.rotation.x   =  0.7;
-  if (p.rightLeg)  p.rightLeg.rotation.x  =  0.7;
+  // Lean entire upper body forward (sportbike crouch)
+  if (p.bodyGroup)  p.bodyGroup.rotation.x = -0.55;
+  if (p.torso)      p.torso.rotation.x     = -0.15;  // extra torso tuck
+  // Arms reaching forward to handlebars
+  if (p.leftArm)    p.leftArm.rotation.x   = -1.2;
+  if (p.rightArm)   p.rightArm.rotation.x  = -1.2;
+  // Legs straddling the bike — spread outward and bent back
+  if (p.leftLeg) {
+    p.leftLeg.rotation.x =  0.5;
+    p.leftLeg.rotation.z =  0.35;
+  }
+  if (p.rightLeg) {
+    p.rightLeg.rotation.x =  0.5;
+    p.rightLeg.rotation.z = -0.35;
+  }
+}
+
+function applySeatedDrivingPose(p) {
+  if (p.torso)     p.torso.rotation.x     = -0.1;
+  if (p.leftArm)   p.leftArm.rotation.x   = -0.5;
+  if (p.rightArm)  p.rightArm.rotation.x  = -0.5;
+  if (p.leftLeg)   p.leftLeg.rotation.x   = -0.85;
+  if (p.rightLeg)  p.rightLeg.rotation.x  = -0.85;
 }
 
 function resetPlayerPose(p) {
-  if (p.torso)     p.torso.rotation.x     = 0;
-  if (p.leftArm)   p.leftArm.rotation.x   = 0;
-  if (p.rightArm)  p.rightArm.rotation.x  = 0;
-  if (p.leftLeg)   p.leftLeg.rotation.x   = 0;
-  if (p.rightLeg)  p.rightLeg.rotation.x  = 0;
+  if (p.bodyGroup)  p.bodyGroup.rotation.x = 0;
+  if (p.torso)      p.torso.rotation.x     = 0;
+  if (p.leftArm)    p.leftArm.rotation.x   = 0;
+  if (p.rightArm)   p.rightArm.rotation.x  = 0;
+  if (p.leftLeg)  { p.leftLeg.rotation.x   = 0; p.leftLeg.rotation.z  = 0; }
+  if (p.rightLeg) { p.rightLeg.rotation.x   = 0; p.rightLeg.rotation.z = 0; }
 }
 
 // ── Carjacking animation state machine ────────────────────────────────
@@ -904,10 +951,16 @@ export function updateCarjackAnim(dt) {
 
     state.isInVehicle = true;
     state.currentVehicle = v;
+    // Hide original NPC driver (if still attached)
+    if (v.driver) v.driver.mesh.visible = false;
     if (v.vehicleType === 'motorcycle') {
       state.player.ridingBike = true;
       state.player.mesh.visible = true;
       applyMotorcyclePose(state.player);
+    } else {
+      state.player.drivingCar = true;
+      state.player.mesh.visible = true;
+      applySeatedDrivingPose(state.player);
     }
     state.camera.distance = 9;
     showRadioPopup();

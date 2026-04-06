@@ -284,9 +284,9 @@ function startRain() {
   rainSource = createNoiseSource();
 
   rainFilter = ctx.createBiquadFilter();
-  rainFilter.type = 'bandpass';
-  rainFilter.frequency.value = 3000;
-  rainFilter.Q.value = 0.5;
+  rainFilter.type = 'lowpass';
+  rainFilter.frequency.value = 800;
+  rainFilter.Q.value = 1.0;
 
   rainGain = ctx.createGain();
   rainGain.gain.value = 0;
@@ -309,8 +309,8 @@ function stopRain() {
 
 function updateRainAudio(dt) {
   if (!rainRunning || !rainGain) return;
-  const target = state.rainActive ? 0.04 : 0;
-  rainGain.gain.value += (target - rainGain.gain.value) * Math.min(1, dt * 0.8);
+  const target = state.rainActive ? 0.01 : 0;
+  rainGain.gain.value += (target - rainGain.gain.value) * Math.min(1, dt * 0.5);
 
   // If volume is near zero and rain is off, stop to save resources
   if (!state.rainActive && rainGain.gain.value < 0.001) {

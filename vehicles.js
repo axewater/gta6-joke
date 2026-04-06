@@ -13,16 +13,32 @@ const glassMat = new THREE.MeshStandardMaterial({
 });
 const rubberMat = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.9 });
 const rimMat = new THREE.MeshStandardMaterial({ color: 0xaaaaaa, roughness: 0.2, metalness: 0.9 });
+const interiorMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.85 });
+const seatMat = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.8 });
+const dashMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.7 });
+const grilleMat = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.6, metalness: 0.4 });
 
 // ── ExtrudeGeometry body profile helper ──────────────────────────────
 // Takes a 2D [z,y] point array (side silhouette), extrudes to `width`.
-function createBodyProfile(profilePoints, width, material) {
+// Optional `holes` array: each hole is a [z,y] point array defining a window cutout.
+// Holes create through-openings from left to right, allowing you to see inside the cabin.
+function createBodyProfile(profilePoints, width, material, holes = []) {
   const shape = new THREE.Shape();
   shape.moveTo(profilePoints[0][0], profilePoints[0][1]);
   for (let i = 1; i < profilePoints.length; i++) {
     shape.lineTo(profilePoints[i][0], profilePoints[i][1]);
   }
   shape.lineTo(profilePoints[0][0], profilePoints[0][1]);
+
+  for (const hole of holes) {
+    const holePath = new THREE.Path();
+    holePath.moveTo(hole[0][0], hole[0][1]);
+    for (let i = 1; i < hole.length; i++) {
+      holePath.lineTo(hole[i][0], hole[i][1]);
+    }
+    shape.holes.push(holePath);
+  }
+
   const extrudeSettings = { depth: width, bevelEnabled: false };
   const geo = new THREE.ExtrudeGeometry(shape, extrudeSettings);
   // Center the extrusion on X axis
@@ -59,18 +75,29 @@ function attachDriverNPC(car) {
   if (car.vehicleType === 'bus' || car.vehicleType === 'tank') return;
   const driver = createSeatedDriver();
   if (car.vehicleType === 'motorcycle') {
-    // Motorcycle: scale 1.5 uniform — seat at local y=0.95
-    driver.mesh.scale.set(0.25, 0.25, 0.25);
+    // Motorcycle: vehicle scale (1.3, 1.2, 1.3) — compensate for non-uniform Y
+    driver.mesh.scale.set(0.29, 0.31, 0.29);
     driver.mesh.position.set(0, 0.9, -0.5);
     driver.mesh.rotation.x = -0.15;
   } else if (car.vehicleType === 'sports') {
-    // Sports car: scale 1.75 uniform, very low cabin — roof at local y≈1.15
-    // Use small scale so driver fits under roof; head visible at window y≈0.95
-    driver.mesh.scale.set(0.18, 0.18, 0.18);
-    driver.mesh.position.set(-0.65, 0.35, -0.2);
+    // Sports car: vehicle scale (1.5, 1.15, 1.5) — low cabin
+    driver.mesh.scale.set(0.21, 0.27, 0.21);
+    driver.mesh.position.set(-0.65, 0.4, -0.2);
+  } else if (car.vehicleType === 'pickup' || car.vehicleType === 'suv') {
+    // Pickup/SUV: vehicle Y scale 0.95 — taller cabs
+    driver.mesh.scale.set(0.31, 0.38, 0.31);
+    driver.mesh.position.set(-0.45, 0.88, 0.1);
+  } else if (car.vehicleType === 'van') {
+    // Van: vehicle Y scale 0.9
+    driver.mesh.scale.set(0.31, 0.37, 0.31);
+    driver.mesh.position.set(-0.45, 0.88, 0.1);
+  } else if (car.vehicleType === 'sedan') {
+    // Sedan: vehicle Y scale 1.0
+    driver.mesh.scale.set(0.31, 0.34, 0.31);
+    driver.mesh.position.set(-0.45, 0.72, 0.1);
   } else {
-    // Sedan / pickup / van / convertible / SUV — scale ≈1.5
-    driver.mesh.scale.set(0.28, 0.28, 0.28);
+    // Convertible: vehicle Y scale 0.85
+    driver.mesh.scale.set(0.31, 0.40, 0.31);
     driver.mesh.position.set(-0.45, 0.88, 0.1);
   }
   car.mesh.add(driver.mesh);
@@ -86,137 +113,247 @@ export function createDetailedCar(x, z, rotation, color, options = {}) {
 
   const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.3, metalness: 0.6 });
 
-  // ── Extruded body profile (side silhouette) ──────────────────────────
-  // Points are [z, y] where z is front-to-back, y is up
-  // Front bumper → sloped hood → windshield → roof → rear window → trunk → rear bumper
+  // ── Extruded body profile (side silhouette) ────────────────────────
+  // Points are [z, y] where z is front-to-back (positive = front), y is up.
+  // Bottom edge traces AROUND wheel arches to create proper openings.
+  // Wheel specs: center Y=0.38, radius=0.38, top=0.76, at Z=±1.5
   const sedanProfile = [
-    [2.25, 0.2],   // front bumper bottom
-    [2.25, 0.55],  // front bumper top
-    [2.1, 0.65],   // front grille top
-    [1.2, 1.05],   // hood rises (sloped)
-    [0.7, 1.55],   // windshield base
-    [0.1, 1.95],   // windshield top (~25deg from vertical)
-    [-0.9, 1.95],  // roof flat
-    [-1.2, 1.65],  // rear window top
-    [-1.6, 1.25],  // rear window bottom / trunk start
-    [-2.0, 1.15],  // trunk slope
-    [-2.25, 0.9],  // trunk end
-    [-2.25, 0.2],  // rear bumper bottom
+    // ── FRONT FACE (bottom to top) ──
+    [2.25, 0.30],   // front bumper bottom
+    [2.25, 0.72],   // front bumper top
+    // ── UPPER BODY (front to rear) ──
+    [2.15, 0.82],   // grille top
+    [2.00, 0.95],   // hood leading edge
+    [0.85, 1.05],   // hood surface
+    [0.65, 1.28],   // windshield base (A-pillar)
+    [0.10, 1.62],   // windshield top
+    [-0.80, 1.65],  // roof
+    [-1.25, 1.42],  // rear window top (C-pillar)
+    [-1.60, 1.18],  // trunk lid
+    [-2.00, 1.06],  // trunk rear
+    [-2.25, 0.78],  // rear upper corner
+    // ── REAR FACE (top to bottom) ──
+    [-2.25, 0.30],  // rear bumper bottom
+    // ── BOTTOM EDGE with wheel arch cutouts (rear to front) ──
+    // Rear wheel arch (center Z=-1.5)
+    [-2.00, 0.30],
+    [-1.90, 0.50],
+    [-1.75, 0.72],
+    [-1.60, 0.82],
+    [-1.50, 0.85],  // rear arch peak
+    [-1.40, 0.82],
+    [-1.25, 0.72],
+    [-1.10, 0.50],
+    [-1.00, 0.30],  // back to sill
+    // Sill between wheel arches
+    [1.00, 0.30],
+    // Front wheel arch (center Z=1.5)
+    [1.10, 0.50],
+    [1.25, 0.72],
+    [1.40, 0.82],
+    [1.50, 0.85],   // front arch peak
+    [1.60, 0.82],
+    [1.75, 0.72],
+    [1.90, 0.50],
+    [2.00, 0.30],   // back to sill at front
+    // Auto-closes to first point [2.25, 0.30]
   ];
-  const bodyMesh = createBodyProfile(sedanProfile, 2.2, bodyMat);
+
+  // Large window cutout holes — see-through cabin from left to right
+  const sedanHoles = [
+    // Front side window (A-pillar to B-pillar)
+    [[0.50, 1.12], [0.18, 1.55], [-0.18, 1.58], [-0.18, 1.12]],
+    // Rear side window (B-pillar to C-pillar)
+    [[-0.32, 1.12], [-0.32, 1.55], [-1.00, 1.32], [-1.00, 1.12]],
+  ];
+
+  const bodyMesh = createBodyProfile(sedanProfile, 2.2, bodyMat, sedanHoles);
   bodyMesh.castShadow = cs;
   group.add(bodyMesh);
 
+  // ── Interior (visible through window cutouts) ─────────────────────
+  // Cabin floor
+  const cabinFloor = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.06, 1.7), interiorMat);
+  cabinFloor.position.set(0, 0.42, -0.15);
+  group.add(cabinFloor);
+  // Dashboard
+  const dashboard = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.30, 0.35), dashMat);
+  dashboard.position.set(0, 0.92, 0.45);
+  group.add(dashboard);
+  // Steering wheel
+  const steeringWheel = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.02, 6, 12), interiorMat);
+  steeringWheel.rotation.x = -0.4;
+  steeringWheel.position.set(-0.4, 1.08, 0.25);
+  group.add(steeringWheel);
+  // Front seats
+  const frontSeatGeo = new THREE.BoxGeometry(0.45, 0.10, 0.45);
+  const seatBackGeo = new THREE.BoxGeometry(0.45, 0.40, 0.08);
+  const seatL = new THREE.Mesh(frontSeatGeo, seatMat);
+  seatL.position.set(-0.45, 0.52, -0.1);
+  group.add(seatL);
+  const seatBackL = new THREE.Mesh(seatBackGeo, seatMat);
+  seatBackL.position.set(-0.45, 0.78, -0.32);
+  seatBackL.rotation.x = -0.12;
+  group.add(seatBackL);
+  const seatR = new THREE.Mesh(frontSeatGeo, seatMat);
+  seatR.position.set(0.45, 0.52, -0.1);
+  group.add(seatR);
+  const seatBackR = new THREE.Mesh(seatBackGeo, seatMat);
+  seatBackR.position.set(0.45, 0.78, -0.32);
+  seatBackR.rotation.x = -0.12;
+  group.add(seatBackR);
+  // Rear bench seat
+  const rearSeat = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.10, 0.38), seatMat);
+  rearSeat.position.set(0, 0.48, -0.70);
+  group.add(rearSeat);
+  const rearBack = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.35, 0.08), seatMat);
+  rearBack.position.set(0, 0.70, -0.90);
+  rearBack.rotation.x = -0.15;
+  group.add(rearBack);
+
+  // ── Front grille slats ────────────────────────────────────────────
+  for (let i = 0; i < 3; i++) {
+    const slat = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.035, 0.10), grilleMat);
+    slat.position.set(0, 0.50 + i * 0.05, 2.26);
+    group.add(slat);
+  }
+
+  // ── Door seam lines ────────────────────────────────────────────
+  const seamMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 });
+  // Front door vertical seam (at B-pillar)
+  const fDoorSeamL = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.72, 0.02), seamMat);
+  fDoorSeamL.position.set(-1.11, 0.82, -0.25);
+  group.add(fDoorSeamL);
+  const fDoorSeamR = fDoorSeamL.clone(); fDoorSeamR.position.x = 1.11;
+  group.add(fDoorSeamR);
+  // Rear door vertical seam
+  const rDoorSeamL = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.60, 0.02), seamMat);
+  rDoorSeamL.position.set(-1.11, 0.78, -0.85);
+  group.add(rDoorSeamL);
+  const rDoorSeamR = rDoorSeamL.clone(); rDoorSeamR.position.x = 1.11;
+  group.add(rDoorSeamR);
+
   // Front bumper
-  const fBumper = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.3, 0.2), chromeMat);
-  fBumper.position.set(0, 0.4, 2.35);
+  const fBumper = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.20, 0.16), chromeMat);
+  fBumper.position.set(0, 0.40, 2.30);
   fBumper.name = 'fBumper';
   group.add(fBumper);
 
   // Rear bumper
-  const rBumper = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.3, 0.2), chromeMat);
-  rBumper.position.set(0, 0.4, -2.35);
+  const rBumper = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.20, 0.16), chromeMat);
+  rBumper.position.set(0, 0.40, -2.30);
   rBumper.name = 'rBumper';
   group.add(rBumper);
 
   // Door handles
-  const handleGeo = new THREE.BoxGeometry(0.05, 0.08, 0.25);
+  const handleGeo = new THREE.BoxGeometry(0.05, 0.07, 0.22);
   const lHandle = new THREE.Mesh(handleGeo, chromeMat);
-  lHandle.position.set(-1.14, 1.0, -0.1);
+  lHandle.position.set(-1.14, 0.85, -0.10);
   group.add(lHandle);
   const rHandle = new THREE.Mesh(handleGeo, chromeMat);
-  rHandle.position.set(1.14, 1.0, -0.1);
+  rHandle.position.set(1.14, 0.85, -0.10);
   group.add(rHandle);
 
   // Driver door panel (animates open during carjacking)
-  const leftDoor = addDriverDoor(group, -1.1, 0.55, 0.45, 0.95, 1.5, bodyMat);
+  const leftDoor = addDriverDoor(group, -1.1, 0.42, 0.45, 0.72, 1.3, bodyMat);
 
-  // Windshield — aligned to profile: base (0.7,1.55) → top (0.1,1.95)
-  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.72, 0.08), glassMat);
-  windshield.position.set(0, 1.75, 0.4);
-  windshield.rotation.x = -0.98;
+  // Windshield — aligned to profile: base (0.65,1.28) → top (0.10,1.62)
+  const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.65, 0.06), glassMat);
+  windshield.position.set(0, 1.45, 0.375);
+  windshield.rotation.x = -1.02;
   group.add(windshield);
 
-  // Rear window — aligned to profile: top (-1.2,1.65) → bottom (-1.6,1.25)
-  const rearWin = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.57, 0.08), glassMat);
-  rearWin.position.set(0, 1.45, -1.4);
-  rearWin.rotation.x = 0.79;
+  // Rear window — aligned to profile: top (-0.80,1.65) → bottom (-1.25,1.42)
+  const rearWin = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.52, 0.06), glassMat);
+  rearWin.position.set(0, 1.535, -1.025);
+  rearWin.rotation.x = 1.10;
   group.add(rearWin);
 
-  // Side windows — flush with body half-width (2.2/2 = 1.1)
-  const sideWinGeo = new THREE.BoxGeometry(0.07, 0.5, 1.3);
-  const lWin = new THREE.Mesh(sideWinGeo, glassMat);
-  lWin.position.set(-1.1, 1.6, -0.1);
-  group.add(lWin);
-  const rWin = new THREE.Mesh(sideWinGeo, glassMat);
-  rWin.position.set(1.1, 1.6, -0.1);
-  group.add(rWin);
+  // Side windows — thin glass in the window openings (visible through cutouts)
+  // Front side windows
+  const fSideWinGeo = new THREE.BoxGeometry(0.04, 0.40, 0.65);
+  const fWinL = new THREE.Mesh(fSideWinGeo, glassMat);
+  fWinL.position.set(-1.1, 1.35, 0.16);
+  group.add(fWinL);
+  const fWinR = new THREE.Mesh(fSideWinGeo, glassMat);
+  fWinR.position.set(1.1, 1.35, 0.16);
+  group.add(fWinR);
+  // Rear side windows
+  const rSideWinGeo = new THREE.BoxGeometry(0.04, 0.28, 0.60);
+  const rWinL = new THREE.Mesh(rSideWinGeo, glassMat);
+  rWinL.position.set(-1.1, 1.28, -0.66);
+  group.add(rWinL);
+  const rWinR = new THREE.Mesh(rSideWinGeo, glassMat);
+  rWinR.position.set(1.1, 1.28, -0.66);
+  group.add(rWinR);
 
   // ── Roof details ──────────────────────────────────────────────────
   const rackGeo = new THREE.BoxGeometry(1.8, 0.05, 0.08);
   const rack1 = new THREE.Mesh(rackGeo, chromeMat);
-  rack1.position.set(0, 2.0, 0.0);
+  rack1.position.set(0, 1.68, -0.10);
   group.add(rack1);
   const rack2 = rack1.clone();
-  rack2.position.set(0, 2.0, -0.6);
+  rack2.position.set(0, 1.68, -0.60);
   group.add(rack2);
 
   // Antenna
-  const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.7, 5), chromeMat);
-  antenna.position.set(-0.7, 2.35, -0.5);
+  const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.6, 5), chromeMat);
+  antenna.position.set(-0.7, 1.95, -0.50);
   antenna.name = 'antenna';
   group.add(antenna);
 
   // Side mirrors
-  const mirrorGeo = new THREE.BoxGeometry(0.18, 0.1, 0.12);
+  const mirrorGeo = new THREE.BoxGeometry(0.18, 0.10, 0.12);
   const lMirror = new THREE.Mesh(mirrorGeo, bodyMat);
-  lMirror.position.set(-1.2, 1.35, 0.7);
+  lMirror.position.set(-1.2, 1.12, 0.60);
   lMirror.name = 'lMirror';
   group.add(lMirror);
   const rMirror = new THREE.Mesh(mirrorGeo, bodyMat);
-  rMirror.position.set(1.2, 1.35, 0.7);
+  rMirror.position.set(1.2, 1.12, 0.60);
   rMirror.name = 'rMirror';
   group.add(rMirror);
 
   // Dual exhaust
-  const exhaustGeo = new THREE.CylinderGeometry(0.07, 0.07, 0.25, 6);
+  const exhaustGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.22, 6);
   const ex1 = new THREE.Mesh(exhaustGeo, chromeMat);
   ex1.rotation.x = Math.PI / 2;
-  ex1.position.set(-0.5, 0.3, -2.5);
+  ex1.position.set(-0.45, 0.24, -2.40);
   group.add(ex1);
   const ex2 = ex1.clone();
-  ex2.position.x = 0.5;
+  ex2.position.x = 0.45;
   group.add(ex2);
 
   // ── Lights ────────────────────────────────────────────────────────
   // Headlights (rectangular)
   const hlMat = new THREE.MeshStandardMaterial({ color: 0xffffee, emissive: 0xffffee, emissiveIntensity: 1.0 });
-  const hlGeo = new THREE.BoxGeometry(0.5, 0.2, 0.08);
+  const hlGeo = new THREE.BoxGeometry(0.48, 0.16, 0.08);
   const hl1 = new THREE.Mesh(hlGeo, hlMat);
-  hl1.position.set(-0.7, 0.72, 2.3);
+  hl1.position.set(-0.68, 0.62, 2.26);
   group.add(hl1);
   const hl2 = hl1.clone();
-  hl2.position.x = 0.7;
+  hl2.position.x = 0.68;
   group.add(hl2);
 
   // Taillights (rectangular red)
   const tlMat = new THREE.MeshStandardMaterial({ color: 0xff1111, emissive: 0xff0000, emissiveIntensity: 1.0 });
-  const tlGeo = new THREE.BoxGeometry(0.5, 0.18, 0.08);
+  const tlGeo = new THREE.BoxGeometry(0.48, 0.14, 0.08);
   const tl1 = new THREE.Mesh(tlGeo, tlMat);
-  tl1.position.set(-0.7, 0.72, -2.3);
+  tl1.position.set(-0.68, 0.62, -2.26);
   group.add(tl1);
   const tl2 = tl1.clone();
-  tl2.position.x = 0.7;
+  tl2.position.x = 0.68;
   group.add(tl2);
 
   // ── Wheels ────────────────────────────────────────────────────────
   const wheels = [];
   const wheelPositions = [
-    [-1.15, 0.38, 1.35], [1.15, 0.38, 1.35],
-    [-1.15, 0.38, -1.35], [1.15, 0.38, -1.35]
+    [-1.15, 0.38, 1.5], [1.15, 0.38, 1.5],
+    [-1.15, 0.38, -1.5], [1.15, 0.38, -1.5]
   ];
+  const invS = 1 / 1.35; // counteract non-uniform XZ scale for circular wheels
   for (const [wx, wy, wz] of wheelPositions) {
     const wGroup = new THREE.Group();
+    wGroup.scale.set(invS, 1.0, invS);
     const rubber = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.28, 10), rubberMat);
     rubber.rotation.z = Math.PI / 2;
     wGroup.add(rubber);
@@ -233,20 +370,20 @@ export function createDetailedCar(x, z, rotation, color, options = {}) {
   if (options.isPolice) {
     // Light bar base
     const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.12, 0.45), chromeMat);
-    barBase.position.set(0, 2.07, -0.25);
+    barBase.position.set(0, 1.72, -0.25);
     group.add(barBase);
 
     redMat = new THREE.MeshStandardMaterial({ color: 0xff0000, emissive: 0xff0000, emissiveIntensity: 2.0 });
     blueMat = new THREE.MeshStandardMaterial({ color: 0x0000ff, emissive: 0x0000ff, emissiveIntensity: 2.0 });
-    redLight = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.2, 0.35), redMat);
-    redLight.position.set(-0.45, 2.18, -0.25);
+    redLight = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.18, 0.35), redMat);
+    redLight.position.set(-0.45, 1.82, -0.25);
     group.add(redLight);
-    blueLight = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.2, 0.35), blueMat);
-    blueLight.position.set(0.45, 2.18, -0.25);
+    blueLight = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.18, 0.35), blueMat);
+    blueLight.position.set(0.45, 1.82, -0.25);
     group.add(blueLight);
   }
 
-  group.scale.set(1.5, 1.2, 1.5);
+  group.scale.set(1.35, 1.0, 1.35);
   group.rotation.y = rotation;
   group.position.set(x, 0, z);
   scene.add(group);
@@ -257,7 +394,7 @@ export function createDetailedCar(x, z, rotation, color, options = {}) {
     speed: 0,
     wheels,
     color,
-    halfW: 1.95, halfD: 3.75,
+    halfW: 1.65, halfD: 3.2,
     redLight, blueLight, redMat, blueMat,
     flashTimer: 0,
     waypointDist: 0,
@@ -290,12 +427,15 @@ export function createSportsCar(x, z, rotation, color = 0xFF0000, options = {}) 
   const carbonMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.4, metalness: 0.3 });
   const stripeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0.5 });
 
-  // ── Ultra-aggressive extruded profile ──────────────────────────────
+  // ── Ultra-aggressive extruded profile with cabin cutouts ─────────
   const sportsProfile = [
     [2.4, 0.15],   // front splitter
     [2.4, 0.35],   // front lip
     [2.2, 0.45],   // nose
-    [1.5, 0.55],   // long sloping hood
+    [1.7, 0.45],   // front wheel arch start
+    [1.5, 0.3],    // front wheel arch dip
+    [1.3, 0.45],   // front wheel arch end
+    [1.1, 0.55],   // hood rise
     [0.5, 0.7],    // windshield base (very low)
     [0.0, 1.1],    // windshield top (~55deg rake)
     [-0.5, 1.15],  // short roof
@@ -303,9 +443,18 @@ export function createSportsCar(x, z, rotation, color = 0xFF0000, options = {}) 
     [-1.2, 0.75],  // near-flat rear deck
     [-2.0, 0.65],  // tail
     [-2.4, 0.55],  // diffuser top
+    [-2.4, 0.45],  // diffuser
+    [-1.7, 0.45],  // rear wheel arch start
+    [-1.5, 0.3],   // rear wheel arch dip
+    [-1.3, 0.45],  // rear wheel arch end
+    [-1.3, 0.15],  // lower body
     [-2.4, 0.15],  // diffuser bottom
   ];
-  const bodyMesh = createBodyProfile(sportsProfile, 2.8, bodyMat);
+  // Window cutout — single opening (sports cars have one side window)
+  const sportsHoles = [
+    [[0.35, 0.78], [0.05, 1.06], [-0.45, 1.10], [-0.65, 0.92], [-0.65, 0.78]],
+  ];
+  const bodyMesh = createBodyProfile(sportsProfile, 2.8, bodyMat, sportsHoles);
   bodyMesh.castShadow = cs;
   group.add(bodyMesh);
 
@@ -353,15 +502,42 @@ export function createSportsCar(x, z, rotation, color = 0xFF0000, options = {}) 
   intakeR.position.x = 1.42;
   group.add(intakeR);
 
-  // ── Very low cabin — almost flush with body ─────────────────────
-  const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.4, 1.4), bodyMat);
-  cabin.position.set(0, 0.92, -0.4);
-  group.add(cabin);
+  // ── Cabin interior (visible through window cutouts) ──────────────
+  // Cabin floor
+  const cabinFloor = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.06, 1.2), interiorMat);
+  cabinFloor.position.set(0, 0.38, -0.2);
+  group.add(cabinFloor);
+  // Dashboard
+  const sDash = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.25, 0.35), dashMat);
+  sDash.position.set(0, 0.65, 0.3);
+  group.add(sDash);
+  // Steering wheel
+  const sWheel = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.02, 6, 12), interiorMat);
+  sWheel.rotation.x = -0.5;
+  sWheel.position.set(-0.5, 0.82, 0.1);
+  group.add(sWheel);
+  // Racing seats (2)
+  const raceSeatGeo = new THREE.BoxGeometry(0.4, 0.1, 0.4);
+  const raceBackGeo = new THREE.BoxGeometry(0.4, 0.35, 0.08);
+  const rsL = new THREE.Mesh(raceSeatGeo, seatMat);
+  rsL.position.set(-0.5, 0.48, -0.15);
+  group.add(rsL);
+  const rsbL = new THREE.Mesh(raceBackGeo, seatMat);
+  rsbL.position.set(-0.5, 0.72, -0.38);
+  rsbL.rotation.x = -0.1;
+  group.add(rsbL);
+  const rsR = new THREE.Mesh(raceSeatGeo, seatMat);
+  rsR.position.set(0.5, 0.48, -0.15);
+  group.add(rsR);
+  const rsbR = new THREE.Mesh(raceBackGeo, seatMat);
+  rsbR.position.set(0.5, 0.72, -0.38);
+  rsbR.rotation.x = -0.1;
+  group.add(rsbR);
 
   // Heavily raked windshield — aligned to profile: base (0.5,0.7) → top (0.0,1.1)
   const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.64, 0.08), glassMat);
-  windshield.position.set(0, 0.9, 0.25);
-  windshield.rotation.x = -0.90;
+  windshield.position.set(0, 1.0, 0.25);
+  windshield.rotation.x = -0.85;
   group.add(windshield);
 
   // Rear window — aligned to profile: top (-0.8,1.0) → bottom (-1.2,0.75)
@@ -370,14 +546,14 @@ export function createSportsCar(x, z, rotation, color = 0xFF0000, options = {}) 
   rearWin.rotation.x = 1.01;
   group.add(rearWin);
 
-  // Side windows — flush with body half-width (2.8/2 = 1.4)
-  const sideWinGeo = new THREE.BoxGeometry(0.07, 0.25, 0.8);
-  const lWin = new THREE.Mesh(sideWinGeo, glassMat);
-  lWin.position.set(-1.4, 0.95, -0.4);
-  group.add(lWin);
-  const rWin = new THREE.Mesh(sideWinGeo, glassMat);
-  rWin.position.set(1.4, 0.95, -0.4);
-  group.add(rWin);
+  // Side windows — thin glass in the cutout openings
+  const sSideWinGeo = new THREE.BoxGeometry(0.04, 0.22, 0.8);
+  const sWinL = new THREE.Mesh(sSideWinGeo, glassMat);
+  sWinL.position.set(-1.4, 0.92, -0.2);
+  group.add(sWinL);
+  const sWinR = new THREE.Mesh(sSideWinGeo, glassMat);
+  sWinR.position.set(1.4, 0.92, -0.2);
+  group.add(sWinR);
 
   // ── BIG rear spoiler — the most recognizable feature ────────────
   const spoilerWing = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.08, 0.5), carbonMat);
@@ -474,7 +650,7 @@ export function createSportsCar(x, z, rotation, color = 0xFF0000, options = {}) 
     wheels.push(wGroup);
   }
 
-  group.scale.set(1.75, 1.75, 1.75);
+  group.scale.set(1.5, 1.15, 1.5);
   group.rotation.y = rotation;
   group.position.set(x, 0, z);
   scene.add(group);
@@ -485,7 +661,7 @@ export function createSportsCar(x, z, rotation, color = 0xFF0000, options = {}) 
     speed: 0,
     wheels,
     color,
-    halfW: 2.8, halfD: 4.55,
+    halfW: 2.3, halfD: 3.8,
     redLight: null, blueLight: null, redMat: null, blueMat: null,
     flashTimer: 0,
     waypointDist: 0,
@@ -540,22 +716,22 @@ export function createMotorcycle(x, z, rotation, color = 0x222222, options = {})
   seat.position.set(0, 0.95, -0.5);
   group.add(seat);
 
-  // Front fork — two thin cylinders angled forward
-  const forkGeo = new THREE.CylinderGeometry(0.04, 0.04, 1.0, 6);
+  // Front fork — two thin cylinders angled forward at realistic ~23deg rake
+  const forkGeo = new THREE.CylinderGeometry(0.04, 0.04, 1.1, 6);
   const forkL = new THREE.Mesh(forkGeo, chromeMat);
   forkL.rotation.z = 0.15;
-  forkL.rotation.x = -0.15;
-  forkL.position.set(-0.15, 0.55, 1.1);
+  forkL.rotation.x = -0.4;
+  forkL.position.set(-0.15, 0.65, 1.0);
   group.add(forkL);
   const forkR = forkL.clone();
   forkR.position.x = 0.15;
   forkR.rotation.z = -0.15;
   group.add(forkR);
 
-  // Handlebars
+  // Handlebars — repositioned to match fork angle
   const handlebar = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.8, 6), chromeMat);
   handlebar.rotation.z = Math.PI / 2;
-  handlebar.position.set(0, 1.15, 0.95);
+  handlebar.position.set(0, 1.1, 0.85);
   group.add(handlebar);
   // Handlebar grips
   const gripGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.15, 6);
@@ -588,10 +764,26 @@ export function createMotorcycle(x, z, rotation, color = 0x222222, options = {})
   exhaustTip.position.set(0.3, 0.45, -0.95);
   group.add(exhaustTip);
 
+  // Front fender — curved cover over front wheel
+  const frontFender = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.04, 0.6), bodyMat);
+  frontFender.position.set(0, 0.72, 1.2);
+  frontFender.rotation.x = 0.15;
+  group.add(frontFender);
+
   // Rear fender
   const rearFender = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.06, 0.6), bodyMat);
   rearFender.position.set(0, 0.55, -0.9);
   group.add(rearFender);
+
+  // Footpegs — small cylinders at frame sides
+  const pegGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.2, 6);
+  const pegL = new THREE.Mesh(pegGeo, chromeMat);
+  pegL.rotation.x = Math.PI / 2;
+  pegL.position.set(-0.35, 0.42, -0.1);
+  group.add(pegL);
+  const pegR = pegL.clone();
+  pegR.position.x = 0.35;
+  group.add(pegR);
 
   // Engine block (visible between frame)
   const engine = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.3, 0.5), frameMat);
@@ -603,6 +795,11 @@ export function createMotorcycle(x, z, rotation, color = 0x222222, options = {})
     fin.position.set(0, 0.38 + i * 0.1, 0.1);
     group.add(fin);
   }
+
+  // Chain drive visual — between engine and rear wheel
+  const chain = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 0.9), frameMat);
+  chain.position.set(0.15, 0.35, -0.45);
+  group.add(chain);
 
   // ── Wheels — two inline ─────────────────────────────────────────
   const wheels = [];
@@ -637,7 +834,7 @@ export function createMotorcycle(x, z, rotation, color = 0x222222, options = {})
   const rMirror = gripR;
   const antennaRef = exhaust;
 
-  group.scale.set(1.5, 1.5, 1.5);
+  group.scale.set(1.3, 1.2, 1.3);
   group.rotation.y = rotation;
   group.position.set(x, 0, z);
   scene.add(group);
@@ -648,7 +845,7 @@ export function createMotorcycle(x, z, rotation, color = 0x222222, options = {})
     speed: 0,
     wheels,
     color,
-    halfW: 0.8, halfD: 2.2,
+    halfW: 0.7, halfD: 1.9,
     redLight: null, blueLight: null, redMat: null, blueMat: null,
     flashTimer: 0,
     waypointDist: 0,
@@ -680,12 +877,15 @@ export function createPickupTruck(x, z, rotation, color = 0x5C4033, options = {}
   const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.4 });
   const bedMat = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.8 });
 
-  // ── Extruded cab profile (front half) ────────────────────────────
+  // ── Extruded cab profile with window cutouts and wheel arches ────
   const cabProfile = [
     [2.3, 0.35],   // front bumper bottom
     [2.3, 0.7],    // front bumper top
     [2.1, 0.85],   // grille top
-    [1.3, 1.25],   // hood (higher than sedan)
+    [1.7, 0.7],    // front wheel arch start
+    [1.4, 0.5],    // front wheel arch dip
+    [1.1, 0.7],    // front wheel arch end
+    [0.9, 1.25],   // hood
     [0.7, 1.8],    // windshield base
     [0.2, 2.3],    // windshield top
     [-0.8, 2.3],   // roof
@@ -694,9 +894,34 @@ export function createPickupTruck(x, z, rotation, color = 0x5C4033, options = {}
     [-1.4, 0.35],  // cab bottom
     [2.3, 0.35],   // close
   ];
-  const cabMesh = createBodyProfile(cabProfile, 2.4, bodyMat);
+  // Window cutout for pickup cab side
+  const pickupHoles = [
+    [[0.55, 1.83], [0.25, 2.25], [-0.75, 2.25], [-0.75, 1.83]],
+  ];
+  const cabMesh = createBodyProfile(cabProfile, 2.4, bodyMat, pickupHoles);
   cabMesh.castShadow = cs;
   group.add(cabMesh);
+
+  // ── Pickup cab interior ─────────────────────────────────────────
+  const pCabFloor = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.06, 1.5), interiorMat);
+  pCabFloor.position.set(0, 0.65, -0.2);
+  group.add(pCabFloor);
+  const pDash = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.35, 0.4), dashMat);
+  pDash.position.set(0, 1.45, 0.5);
+  group.add(pDash);
+  const pSeatL = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 0.5), seatMat);
+  pSeatL.position.set(-0.5, 0.85, -0.1);
+  group.add(pSeatL);
+  const pSeatR = pSeatL.clone();
+  pSeatR.position.x = 0.5;
+  group.add(pSeatR);
+  const pBackL = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.1), seatMat);
+  pBackL.position.set(-0.5, 1.18, -0.4);
+  pBackL.rotation.x = -0.12;
+  group.add(pBackL);
+  const pBackR = pBackL.clone();
+  pBackR.position.x = 0.5;
+  group.add(pBackR);
 
   // ── Open truck bed ─────────────────────────────────────────────
   // Bed floor
@@ -748,14 +973,14 @@ export function createPickupTruck(x, z, rotation, color = 0x5C4033, options = {}
   rearWin.rotation.x = 0.54;
   group.add(rearWin);
 
-  // Side windows — flush with body half-width (2.4/2 = 1.2)
-  const sideWinGeo = new THREE.BoxGeometry(0.07, 0.55, 1.0);
-  const lWin = new THREE.Mesh(sideWinGeo, glassMat);
-  lWin.position.set(-1.2, 1.85, -0.15);
-  group.add(lWin);
-  const rWin = new THREE.Mesh(sideWinGeo, glassMat);
-  rWin.position.set(1.2, 1.85, -0.15);
-  group.add(rWin);
+  // Side windows — thin glass in cutout openings
+  const pSideWinGeo = new THREE.BoxGeometry(0.04, 0.4, 1.2);
+  const pWinL = new THREE.Mesh(pSideWinGeo, glassMat);
+  pWinL.position.set(-1.2, 2.02, -0.1);
+  group.add(pWinL);
+  const pWinR = new THREE.Mesh(pSideWinGeo, glassMat);
+  pWinR.position.set(1.2, 2.02, -0.1);
+  group.add(pWinR);
 
   // Side mirrors
   const mirrorGeo = new THREE.BoxGeometry(0.2, 0.12, 0.14);
@@ -822,7 +1047,7 @@ export function createPickupTruck(x, z, rotation, color = 0x5C4033, options = {}
   // Driver door panel
   const leftDoor = addDriverDoor(group, -1.2, 0.45, 0.65, 1.0, 1.3, bodyMat);
 
-  group.scale.set(1.5, 1.3, 1.5);
+  group.scale.set(1.35, 0.95, 1.35);
   group.rotation.y = rotation;
   group.position.set(x, 0, z);
   scene.add(group);
@@ -833,7 +1058,7 @@ export function createPickupTruck(x, z, rotation, color = 0x5C4033, options = {}
     speed: 0,
     wheels,
     color,
-    halfW: 2.1, halfD: 4.5,
+    halfW: 1.8, halfD: 3.9,
     redLight: null, blueLight: null, redMat: null, blueMat: null,
     flashTimer: 0,
     waypointDist: 0,
@@ -865,22 +1090,41 @@ export function createVan(x, z, rotation, color = 0xEEEEEE, options = {}) {
   const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.3 });
   const trimMat = new THREE.MeshStandardMaterial({ color: 0x666666, roughness: 0.6 });
 
-  // Main box body
-  const body = new THREE.Mesh(new THREE.BoxGeometry(2.6, 2.2, 5.0), bodyMat);
-  body.position.set(0, 1.45, -0.2);
-  body.castShadow = cs;
-  group.add(body);
+  // ── Extruded van profile with cab window cutout ──────────────────
+  const vanProfile = [
+    [2.6, 0.3],    // front bumper bottom
+    [2.6, 0.65],   // front bumper top
+    [2.4, 1.4],    // sloped front base
+    [2.2, 2.3],    // windshield top / roof front
+    [-2.8, 2.3],   // roof rear
+    [-2.8, 0.3],   // rear bottom
+  ];
+  // Cab side window cutout (front only — cargo area is windowless)
+  const vanHoles = [
+    [[2.0, 1.55], [1.8, 2.22], [0.6, 2.22], [0.6, 1.55]],
+  ];
+  const bodyMesh = createBodyProfile(vanProfile, 2.6, bodyMat, vanHoles);
+  bodyMesh.castShadow = cs;
+  group.add(bodyMesh);
 
-  // Slightly sloped front
-  const front = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.8, 0.4), bodyMat);
-  front.position.set(0, 1.3, 2.5);
-  front.rotation.x = 0.1;
-  group.add(front);
-
-  // Roof
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.1, 5.2), bodyMat);
-  roof.position.set(0, 2.6, -0.2);
-  group.add(roof);
+  // ── Van cab interior ─────────────────────────────────────────────
+  const vanFloor = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.06, 1.6), interiorMat);
+  vanFloor.position.set(0, 0.6, 1.4);
+  group.add(vanFloor);
+  const vanDash = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.4, 0.4), dashMat);
+  vanDash.position.set(0, 1.4, 2.3);
+  group.add(vanDash);
+  const vanSeatL = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 0.5), seatMat);
+  vanSeatL.position.set(-0.5, 0.82, 1.3);
+  group.add(vanSeatL);
+  const vanSeatR = vanSeatL.clone(); vanSeatR.position.x = 0.5;
+  group.add(vanSeatR);
+  const vanBackL = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.1), seatMat);
+  vanBackL.position.set(-0.5, 1.15, 1.0);
+  vanBackL.rotation.x = -0.12;
+  group.add(vanBackL);
+  const vanBackR = vanBackL.clone(); vanBackR.position.x = 0.5;
+  group.add(vanBackR);
 
   // Front bumper
   const fBumper = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.4, 0.2), chromeMat);
@@ -894,11 +1138,16 @@ export function createVan(x, z, rotation, color = 0xEEEEEE, options = {}) {
   rBumper.name = 'rBumper';
   group.add(rBumper);
 
-  // Large windshield
+  // Large windshield — raked to connect front face to roof
   const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.1, 0.08), glassMat);
-  windshield.position.set(0, 1.95, 2.55);
-  windshield.rotation.x = -0.15;
+  windshield.position.set(0, 1.75, 2.55);
+  windshield.rotation.x = -0.3;
   group.add(windshield);
+
+  // Rear window
+  const rearWin = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.8, 0.08), glassMat);
+  rearWin.position.set(0, 1.7, -2.82);
+  group.add(rearWin);
 
   // Rear doors (two vertical lines showing split)
   const doorLine = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.8, 0.08), trimMat);
@@ -921,14 +1170,14 @@ export function createVan(x, z, rotation, color = 0xEEEEEE, options = {}) {
   slideHandle.position.set(-1.34, 1.3, 0.5);
   group.add(slideHandle);
 
-  // Side windows (front only — cargo area is windowless) — flush with body half-width (2.6/2 = 1.3)
-  const sideWinGeo = new THREE.BoxGeometry(0.07, 0.7, 0.8);
-  const lWin = new THREE.Mesh(sideWinGeo, glassMat);
-  lWin.position.set(-1.3, 1.9, 1.4);
-  group.add(lWin);
-  const rWin = new THREE.Mesh(sideWinGeo, glassMat);
-  rWin.position.set(1.3, 1.9, 1.4);
-  group.add(rWin);
+  // Side windows — thin glass in cab cutout openings
+  const vSideWinGeo = new THREE.BoxGeometry(0.04, 0.6, 1.2);
+  const vWinL = new THREE.Mesh(vSideWinGeo, glassMat);
+  vWinL.position.set(-1.3, 1.85, 1.3);
+  group.add(vWinL);
+  const vWinR = new THREE.Mesh(vSideWinGeo, glassMat);
+  vWinR.position.set(1.3, 1.85, 1.3);
+  group.add(vWinR);
 
   // Company logo stripe (colored band around body)
   const accentColor = [0x2266CC, 0xCC2222, 0x22AA44, 0xFF8800][Math.floor(Math.random() * 4)];
@@ -1005,7 +1254,7 @@ export function createVan(x, z, rotation, color = 0xEEEEEE, options = {}) {
   // Driver door panel (front-left of van cab)
   const leftDoor = addDriverDoor(group, -1.3, 0.35, 1.45, 1.5, 1.5, bodyMat);
 
-  group.scale.set(1.5, 1.2, 1.5);
+  group.scale.set(1.35, 0.9, 1.35);
   group.rotation.y = rotation;
   group.position.set(x, 0, z);
   scene.add(group);
@@ -1016,7 +1265,7 @@ export function createVan(x, z, rotation, color = 0xEEEEEE, options = {}) {
     speed: 0,
     wheels,
     color,
-    halfW: 2.3, halfD: 4.6,
+    halfW: 1.95, halfD: 4.0,
     redLight: null, blueLight: null, redMat: null, blueMat: null,
     flashTimer: 0,
     waypointDist: 0,
@@ -1217,7 +1466,7 @@ export function createConvertible(x, z, rotation, color = 0x00CCCC, options = {}
   // Driver door panel
   const leftDoor = addDriverDoor(group, -1.15, 0.25, 0.55, 0.75, 1.5, bodyMat);
 
-  group.scale.set(1.5, 1.2, 1.5);
+  group.scale.set(1.35, 0.85, 1.35);
   group.rotation.y = rotation;
   group.position.set(x, 0, z);
   scene.add(group);
@@ -1228,7 +1477,7 @@ export function createConvertible(x, z, rotation, color = 0x00CCCC, options = {}
     speed: 0,
     wheels,
     color,
-    halfW: 1.95, halfD: 3.6,
+    halfW: 1.65, halfD: 3.1,
     redLight: null, blueLight: null, redMat: null, blueMat: null,
     flashTimer: 0,
     waypointDist: 0,
@@ -1260,12 +1509,15 @@ export function createSUV(x, z, rotation, color = 0x222222, options = {}) {
   const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.4, metalness: 0.5 });
   const trimMat = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.7 });
 
-  // ── Extruded body profile — tall and boxy ────────────────────────
+  // ── Extruded body profile — tall and boxy with cabin cutouts ─────
   const suvProfile = [
     [2.3, 0.3],    // front bumper bottom
     [2.3, 0.65],   // front bumper top
     [2.1, 0.8],    // grille top
-    [1.3, 1.2],    // hood
+    [1.6, 0.65],   // front wheel arch start
+    [1.35, 0.45],  // front wheel arch dip
+    [1.1, 0.65],   // front wheel arch end
+    [0.9, 1.2],    // hood
     [0.7, 1.7],    // windshield base
     [0.15, 2.2],   // windshield top
     [-1.2, 2.2],   // roof flat
@@ -1273,11 +1525,48 @@ export function createSUV(x, z, rotation, color = 0x222222, options = {}) {
     [-1.9, 1.6],   // rear window bottom
     [-2.2, 1.3],   // rear slope
     [-2.3, 0.9],   // rear end
+    [-2.3, 0.65],  // rear bumper top
+    [-1.7, 0.65],  // rear wheel arch start
+    [-1.45, 0.45], // rear wheel arch dip
+    [-1.2, 0.65],  // rear wheel arch end
+    [-1.2, 0.3],   // lower body
     [-2.3, 0.3],   // rear bumper bottom
   ];
-  const bodyMesh = createBodyProfile(suvProfile, 2.5, bodyMat);
+  // SUV window cutouts — front and rear side windows with B-pillar
+  const suvHoles = [
+    // Front side window (A-pillar to B-pillar)
+    [[0.55, 1.73], [0.2, 2.15], [-0.2, 2.15], [-0.2, 1.73]],
+    // Rear side window (B-pillar to C-pillar)
+    [[-0.35, 1.73], [-0.35, 2.12], [-1.15, 1.95], [-1.15, 1.50]],
+  ];
+  const bodyMesh = createBodyProfile(suvProfile, 2.5, bodyMat, suvHoles);
   bodyMesh.castShadow = cs;
   group.add(bodyMesh);
+
+  // ── SUV interior (visible through cutouts) ────────────────────
+  const suvFloor = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.06, 2.0), interiorMat);
+  suvFloor.position.set(0, 0.7, -0.2);
+  group.add(suvFloor);
+  const suvDash = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.35, 0.4), dashMat);
+  suvDash.position.set(0, 1.45, 0.5);
+  group.add(suvDash);
+  const suvSeatGeo = new THREE.BoxGeometry(0.5, 0.12, 0.5);
+  const suvBackGeo = new THREE.BoxGeometry(0.5, 0.5, 0.1);
+  const svSL = new THREE.Mesh(suvSeatGeo, seatMat);
+  svSL.position.set(-0.5, 0.9, -0.05);
+  group.add(svSL);
+  const svSR = svSL.clone(); svSR.position.x = 0.5;
+  group.add(svSR);
+  const svBL = new THREE.Mesh(suvBackGeo, seatMat);
+  svBL.position.set(-0.5, 1.22, -0.32);
+  svBL.rotation.x = -0.12;
+  group.add(svBL);
+  const svBR = svBL.clone(); svBR.position.x = 0.5;
+  group.add(svBR);
+  // Rear bench
+  const suvRSeat = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.12, 0.45), seatMat);
+  suvRSeat.position.set(0, 0.82, -0.8);
+  group.add(suvRSeat);
 
   // Roof rack — visible rails and cross bars
   const rackRailGeo = new THREE.BoxGeometry(0.06, 0.1, 1.8);
@@ -1292,6 +1581,13 @@ export function createSUV(x, z, rotation, color = 0x222222, options = {}) {
     const crossBar = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.06, 0.08), chromeMat);
     crossBar.position.set(0, 2.32, 0.1 - i * 0.7);
     group.add(crossBar);
+  }
+
+  // Front grille slats
+  for (let i = 0; i < 4; i++) {
+    const gSlat = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.04, 0.12), grilleMat);
+    gSlat.position.set(0, 0.75 + i * 0.09, 2.32);
+    group.add(gSlat);
   }
 
   // Front bumper (rugged with skid plate)
@@ -1322,17 +1618,21 @@ export function createSUV(x, z, rotation, color = 0x222222, options = {}) {
   rearWin.rotation.x = 0.79;
   group.add(rearWin);
 
-  // Side windows (two per side) — flush with body half-width (2.5/2 = 1.25)
-  const sideWinGeo1 = new THREE.BoxGeometry(0.07, 0.55, 0.8);
-  for (let i = 0; i < 2; i++) {
-    const zPos = 0.1 - i * 1.0;
-    const winL = new THREE.Mesh(sideWinGeo1, glassMat);
-    winL.position.set(-1.25, 1.82, zPos);
-    group.add(winL);
-    const winR = winL.clone();
-    winR.position.x = 1.25;
-    group.add(winR);
-  }
+  // Side windows — thin glass in cutout openings (front and rear per side)
+  const suvFWinGeo = new THREE.BoxGeometry(0.04, 0.4, 0.7);
+  const suvRWinGeo = new THREE.BoxGeometry(0.04, 0.38, 0.7);
+  // Front side windows
+  const svFWL = new THREE.Mesh(suvFWinGeo, glassMat);
+  svFWL.position.set(-1.25, 1.92, 0.18);
+  group.add(svFWL);
+  const svFWR = svFWL.clone(); svFWR.position.x = 1.25;
+  group.add(svFWR);
+  // Rear side windows
+  const svRWL = new THREE.Mesh(suvRWinGeo, glassMat);
+  svRWL.position.set(-1.25, 1.80, -0.75);
+  group.add(svRWL);
+  const svRWR = svRWL.clone(); svRWR.position.x = 1.25;
+  group.add(svRWR);
 
   // Fender flares (subtle)
   const fenderGeo = new THREE.BoxGeometry(0.12, 0.4, 1.2);
@@ -1434,7 +1734,7 @@ export function createSUV(x, z, rotation, color = 0x222222, options = {}) {
   // Driver door panel
   const leftDoor = addDriverDoor(group, -1.25, 0.45, 0.65, 1.1, 1.5, bodyMat);
 
-  group.scale.set(1.55, 1.3, 1.55);
+  group.scale.set(1.4, 0.95, 1.4);
   group.rotation.y = rotation;
   group.position.set(x, 0, z);
   scene.add(group);
@@ -1445,7 +1745,7 @@ export function createSUV(x, z, rotation, color = 0x222222, options = {}) {
     speed: 0,
     wheels,
     color,
-    halfW: 2.2, halfD: 4.0,
+    halfW: 1.9, halfD: 3.5,
     redLight: null, blueLight: null, redMat: null, blueMat: null,
     flashTimer: 0,
     waypointDist: 0,
@@ -1651,7 +1951,7 @@ export function createSchoolBus(x, z, rotation, options = {}) {
     wheels.push(wGroup);
   }
 
-  group.scale.set(2.25, 2.25, 2.25);
+  group.scale.set(2.0, 1.7, 2.0);
   group.rotation.y = rotation;
   group.position.set(x, 0, z);
   scene.add(group);
@@ -1662,7 +1962,7 @@ export function createSchoolBus(x, z, rotation, options = {}) {
     speed: 0,
     wheels,
     color: busColor,
-    halfW: 3.375, halfD: 9.45,
+    halfW: 2.9, halfD: 8.2,
     redLight: null, blueLight: null, redMat: null, blueMat: null,
     flashTimer: 0,
     waypointDist: 0,

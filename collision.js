@@ -181,56 +181,88 @@ export function updateFallingLights(dt) {
 
 // ── Car vs Car Collision ────────────────────────────────────────────────
 export function checkCarCarCollisions() {
-  if (!state.isInVehicle) return;
-  const v = state.currentVehicle;
-  if (v.isExploded) return;
+  // ── Player vehicle vs all other vehicles ─────────────────────────
+  if (state.isInVehicle) {
+    const v = state.currentVehicle;
+    if (!v.isExploded) {
+      const allAICars = [...state.trafficCars, ...state.policeCars, ...state.vehicles];
 
-  const allAICars = [...state.trafficCars, ...state.policeCars, ...state.vehicles];
+      for (const other of allAICars) {
+        if (other === v) continue;
+        if (other.isExploded) continue;
 
-  for (const other of allAICars) {
-    if (other === v) continue;
-    if (other.isExploded) continue;
+        const dx = other.x - v.x;
+        const dz = other.z - v.z;
+        const dist = Math.sqrt(dx * dx + dz * dz);
+        const minDist = v.halfD + other.halfD;
 
-    const dx = other.x - v.x;
-    const dz = other.z - v.z;
-    const dist = Math.sqrt(dx * dx + dz * dz);
-    const minDist = v.halfD + other.halfD; // ~5.0
+        if (dist < minDist) {
+          const relSpeed = Math.abs(v.speed) + Math.abs(other.speed);
+          // Separate cars even at low speed (push apart)
+          const overlap = minDist - dist;
+          const nx = dist > 0 ? dx / dist : 1;
+          const nz = dist > 0 ? dz / dist : 0;
 
-    if (dist < minDist) {
-      const relSpeed = Math.abs(v.speed) + Math.abs(other.speed);
-      if (relSpeed < 3) continue;
+          v.x -= nx * overlap * 0.5;
+          v.z -= nz * overlap * 0.5;
+          other.x += nx * overlap * 0.5;
+          other.z += nz * overlap * 0.5;
 
-      // Separate cars
-      const overlap = minDist - dist;
-      const nx = dist > 0 ? dx / dist : 1;
-      const nz = dist > 0 ? dz / dist : 0;
+          if (relSpeed > 0.5) {
+            // Bounce speeds
+            v.speed *= -CAR_BOUNCE_RESTITUTION;
+            other.speed *= -CAR_BOUNCE_RESTITUTION;
 
-      v.x -= nx * overlap * 0.5;
-      v.z -= nz * overlap * 0.5;
-      other.x += nx * overlap * 0.5;
-      other.z += nz * overlap * 0.5;
+            // Push AI car away
+            const pushForce = Math.abs(v.speed) * 0.5 + 3;
+            other.x += nx * pushForce * 0.3;
+            other.z += nz * pushForce * 0.3;
 
-      // Bounce speeds
-      v.speed *= -CAR_BOUNCE_RESTITUTION;
-      other.speed *= -CAR_BOUNCE_RESTITUTION;
+            // Damage to both
+            const damage = Math.max(CAR_CAR_MIN_DAMAGE, relSpeed * CAR_CAR_DAMAGE_MULT);
+            applyVehicleDamage(v, damage);
+            applyVehicleDamage(other, damage);
 
-      // Push AI car away
-      const pushForce = Math.abs(v.speed) * 0.5 + 3;
-      other.x += nx * pushForce * 0.3;
-      other.z += nz * pushForce * 0.3;
+            // Camera shake
+            state.cameraShake.intensity = 1.2;
+            state.cameraShake.timer = 0.8;
+          } else {
+            // Low-speed: just stop the player car (no bounce/damage)
+            v.speed = 0;
+          }
 
-      // Damage to both
-      const damage = Math.max(CAR_CAR_MIN_DAMAGE, relSpeed * CAR_CAR_DAMAGE_MULT);
-      applyVehicleDamage(v, damage);
-      applyVehicleDamage(other, damage);
+          // Update mesh positions
+          v.mesh.position.set(v.x, 0, v.z);
+          other.mesh.position.set(other.x, 0, other.z);
+        }
+      }
+    }
+  }
 
-      // Camera shake
-      state.cameraShake.intensity = 1.2;
-      state.cameraShake.timer = 0.8;
-
-      // Update mesh positions
-      v.mesh.position.set(v.x, 0, v.z);
-      other.mesh.position.set(other.x, 0, other.z);
+  // ── Traffic-to-traffic overlap prevention ─────────────────────────
+  const traffic = state.trafficCars;
+  for (let i = 0; i < traffic.length; i++) {
+    const a = traffic[i];
+    if (a.isExploded) continue;
+    for (let j = i + 1; j < traffic.length; j++) {
+      const b = traffic[j];
+      if (b.isExploded) continue;
+      const dx = b.x - a.x, dz = b.z - a.z;
+      const dist = Math.sqrt(dx * dx + dz * dz);
+      const minDist = a.halfD + b.halfD;
+      if (dist < minDist && dist > 0) {
+        const overlap = minDist - dist;
+        const nx = dx / dist, nz = dz / dist;
+        a.x -= nx * overlap * 0.5;
+        a.z -= nz * overlap * 0.5;
+        b.x += nx * overlap * 0.5;
+        b.z += nz * overlap * 0.5;
+        // Slow both down
+        a.speed *= 0.5;
+        b.speed *= 0.5;
+        a.mesh.position.set(a.x, 0, a.z);
+        b.mesh.position.set(b.x, 0, b.z);
+      }
     }
   }
 }

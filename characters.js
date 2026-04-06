@@ -239,10 +239,10 @@ export function createPlayerHead(skinColor, options = {}) {
     ctx.fillStyle = hatColor ? '#' + new THREE.Color(hatColor).getHexString() : '#111111';
     ctx.fillRect(0, 0, 128, 64);
     ctx.fillStyle = '#f5c518';
-    ctx.font = 'bold 38px Impact, sans-serif';
+    ctx.font = 'bold 52px Impact, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('GTA VI', 64, 34);
+    ctx.fillText('6', 64, 34);
     const logoTex = new THREE.CanvasTexture(logoCanvas);
     const logoMat = new THREE.MeshStandardMaterial({ map: logoTex, roughness: 0.6 });
     const logoGeo = new THREE.PlaneGeometry(0.32, 0.16);
@@ -447,7 +447,7 @@ export function createPlayerBody(shirtColor, pantsColor, castShadow = true) {
   lForearm.position.y = -0.5;
   lUpperArm.add(lForearm);
 
-  const lHand = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.08), skinMat);
+  const lHand = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.14), skinMat);
   lHand.position.y = -0.4;
   lForearm.add(lHand);
 
@@ -467,7 +467,7 @@ export function createPlayerBody(shirtColor, pantsColor, castShadow = true) {
   rForearm.position.y = -0.5;
   rUpperArm.add(rForearm);
 
-  const rHand = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.08), skinMat);
+  const rHand = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.14), skinMat);
   rHand.position.y = -0.4;
   rForearm.add(rHand);
 
@@ -573,6 +573,7 @@ export function createPlayer() {
     rightForearm: body.rightForearm,
     leftForearm: body.leftForearm,
     ridingBike: false,
+    drivingCar: false,
     legPhase: 0,
     idle: {
       timer: 0, phase: 'none',

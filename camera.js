@@ -17,7 +17,7 @@ export function updateCamera(dt) {
   state.camera.distance += (targetDist - state.camera.distance) * Math.min(8 * dt, 1);
 
   const target = state.isInVehicle
-    ? _lookTarget.set(state.currentVehicle.x, 1.5, state.currentVehicle.z)
+    ? _lookTarget.set(state.currentVehicle.x, 1.2, state.currentVehicle.z)
     : _lookTarget.set(state.player.x, state.player.y + 1.5, state.player.z);
 
   let theta = state.camera.theta;

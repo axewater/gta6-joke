@@ -38,6 +38,7 @@ export function updateNPCs(dt) {
         npc.mesh.rotation.z = 0;
         const pos = randomSidewalkPos();
         npc.x = pos.x; npc.z = pos.z;
+        npc._prevX = npc.x; npc._prevZ = npc.z;
         npc.mesh.position.set(npc.x, 0, npc.z);
       }
       continue;
@@ -80,6 +81,7 @@ export function updateNPCs(dt) {
       if (npc.opacity <= 0 && npc.alive) {
         const pos = randomSidewalkPosNear(playerX, playerZ);
         npc.x = pos.x; npc.z = pos.z;
+        npc._prevX = npc.x; npc._prevZ = npc.z;
         npc.mesh.position.set(npc.x, 0, npc.z);
         // Reset waypoint so NPC starts walking naturally at new position
         npc.waypointDist = 0;
@@ -91,9 +93,13 @@ export function updateNPCs(dt) {
     const mdx = Math.abs(npc.x - playerX);
     const mdz = Math.abs(npc.z - playerZ);
     if (mdx + mdz > 200 && state.frameCount % 8 !== 0) {
-      npc.mesh.position.set(npc.x, 0, npc.z);
       continue;
     }
+
+    // Save previous position for interpolation
+    npc._prevX = npc.x;
+    npc._prevZ = npc.z;
+    npc._lerpStep = 0;
 
     if (npc.aggressive) {
       npc.aggroTimer -= dt;
@@ -170,8 +176,9 @@ export function updateNPCs(dt) {
       npc.direction += Math.PI;
       npc.z = HALF_CITY - 2;
     }
-
-    npc.mesh.position.set(npc.x, 0, npc.z);
+    // Snap prev on world-wrap to avoid cross-map interpolation
+    if (Math.abs(npc.x - npc._prevX) > 50) npc._prevX = npc.x;
+    if (Math.abs(npc.z - npc._prevZ) > 50) npc._prevZ = npc.z;
 
     // ── Flinch animation (from punch hit) ─────────────────────────────
     if (npc.flinch && npc.flinch.timer > 0) {
@@ -210,6 +217,12 @@ function isRedForDirection(tl, isNS) {
 
 export function updateTrafficCars(dt) {
   for (const car of state.trafficCars) {
+    // Save previous state for interpolation
+    car._prevX = car.x;
+    car._prevZ = car.z;
+    car._prevRotation = car.rotation;
+    car._lerpStep = 0;
+
     // Move forward
     car.x += Math.sin(car.rotation) * car.speed * dt;
     car.z += Math.cos(car.rotation) * car.speed * dt;
@@ -290,9 +303,10 @@ export function updateTrafficCars(dt) {
       car.rotation += Math.PI;
       car.z = HALF_CITY - 2;
     }
+    // Snap prev on world-wrap to avoid cross-map interpolation
+    if (Math.abs(car.x - car._prevX) > 50) car._prevX = car.x;
+    if (Math.abs(car.z - car._prevZ) > 50) car._prevZ = car.z;
 
-    car.mesh.position.set(car.x, 0, car.z);
-    car.mesh.rotation.y = car.rotation;
   }
 }
 
@@ -564,11 +578,17 @@ export function updateGangNPCs(dt) {
         gnpc.x = bounds.minX + Math.random() * (bounds.maxX - bounds.minX);
         gnpc.z = bounds.minZ + Math.random() * (bounds.maxZ - bounds.minZ);
         gnpc.z = Math.min(gnpc.z, HALF_CITY - 2);
+        gnpc._prevX = gnpc.x; gnpc._prevZ = gnpc.z;
         gnpc.mesh.position.set(gnpc.x, 0, gnpc.z);
       }
       continue;
     }
     if (gnpc.ragdoll && gnpc.ragdoll.active) continue;
+
+    // Save previous position for interpolation
+    gnpc._prevX = gnpc.x;
+    gnpc._prevZ = gnpc.z;
+    gnpc._lerpStep = 0;
 
     const gang = GANG_ZONES[gnpc.gangIndex];
     const dx = playerX - gnpc.x, dz = playerZ - gnpc.z;
@@ -656,7 +676,6 @@ export function updateGangNPCs(dt) {
 
     // Clamp Z to prevent beach
     gnpc.z = Math.min(gnpc.z, HALF_CITY - 2);
-    gnpc.mesh.position.set(gnpc.x, 0, gnpc.z);
 
     // ── Flinch animation (from punch hit) ─────────────────────────────
     if (gnpc.flinch && gnpc.flinch.timer > 0) {

@@ -864,8 +864,11 @@ function placeStopSigns() {
     const sx = ix + (corner < 2 ? 1 : -1) * (ROAD / 2 + 0.5);
     const sz = iz + (corner % 2 === 0 ? 1 : -1) * (ROAD / 2 + 0.5);
 
+    // Face sign diagonally toward intersection center based on corner
+    const faceAngles = [-Math.PI / 4, Math.PI / 4, -3 * Math.PI / 4, 3 * Math.PI / 4];
     const group = new THREE.Group();
     group.position.set(sx, 0, sz);
+    group.rotation.y = faceAngles[corner];
 
     const pole = new THREE.Mesh(poleGeo, signPoleMat);
     pole.position.y = 1.5;
@@ -877,6 +880,7 @@ function placeStopSigns() {
     const smat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.5 });
     const sign = new THREE.Mesh(signGeo, smat);
     sign.rotation.x = Math.PI / 2;
+    sign.rotation.z = Math.PI / 2 + Math.PI / 8; // fix text orientation + flat edge on top
     sign.position.y = 3.1;
     group.add(sign);
 
