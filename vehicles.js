@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { scene } from './renderer.js';
 import { state } from './state.js';
 import { GRID, CELL, HALF_CITY, ROAD, TRAFFIC_CAR_COUNT } from './constants.js';
+import { createSeatedDriver } from './characters.js';
 
 const yieldFrame = () => new Promise(r => requestAnimationFrame(r));
 
@@ -33,6 +34,47 @@ function createBodyProfile(profilePoints, width, material) {
   geo.rotateY(-Math.PI / 2);
   const mesh = new THREE.Mesh(geo, material);
   return mesh;
+}
+
+// ── Driver door helper ────────────────────────────────────────────────
+// Creates a pivot group at the front hinge edge of the driver door.
+// The door panel hangs off the pivot so rotating pivot.rotation.y opens/closes it.
+// hingeX: left-side X in car local coords (negative), hingeY/Z: hinge position,
+// panelH: door height, panelD: door length (Z axis), bodyMat: matching body material.
+function addDriverDoor(group, hingeX, hingeY, hingeZ, panelH, panelD, bodyMat) {
+  const pivot = new THREE.Group();
+  pivot.position.set(hingeX, hingeY, hingeZ);
+  // Panel offset -0.04 on X so the inner face is flush with the body outer surface
+  // and the panel protrudes outward, avoiding z-fighting
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(0.1, panelH, panelD), bodyMat);
+  panel.position.set(-0.05, panelH / 2, -panelD / 2);
+  pivot.add(panel);
+  group.add(pivot);
+  return pivot;
+}
+
+// ── NPC driver attachment ─────────────────────────────────────────────
+// Creates a seated driver NPC and parents it to a traffic car's mesh.
+function attachDriverNPC(car) {
+  if (car.vehicleType === 'bus' || car.vehicleType === 'tank') return;
+  const driver = createSeatedDriver();
+  if (car.vehicleType === 'motorcycle') {
+    // Motorcycle: scale 1.5 uniform — seat at local y=0.95
+    driver.mesh.scale.set(0.25, 0.25, 0.25);
+    driver.mesh.position.set(0, 0.9, -0.5);
+    driver.mesh.rotation.x = -0.15;
+  } else if (car.vehicleType === 'sports') {
+    // Sports car: scale 1.75 uniform, very low cabin — roof at local y≈1.15
+    // Use small scale so driver fits under roof; head visible at window y≈0.95
+    driver.mesh.scale.set(0.18, 0.18, 0.18);
+    driver.mesh.position.set(-0.65, 0.35, -0.2);
+  } else {
+    // Sedan / pickup / van / convertible / SUV — scale ≈1.5
+    driver.mesh.scale.set(0.28, 0.28, 0.28);
+    driver.mesh.position.set(-0.45, 0.88, 0.1);
+  }
+  car.mesh.add(driver.mesh);
+  car.driver = driver;
 }
 
 // ── createDetailedCar (Sedan) ─────────────────────────────────────────
@@ -85,6 +127,9 @@ export function createDetailedCar(x, z, rotation, color, options = {}) {
   const rHandle = new THREE.Mesh(handleGeo, chromeMat);
   rHandle.position.set(1.14, 1.0, -0.1);
   group.add(rHandle);
+
+  // Driver door panel (animates open during carjacking)
+  const leftDoor = addDriverDoor(group, -1.1, 0.55, 0.45, 0.95, 1.5, bodyMat);
 
   // Windshield — aligned to profile: base (0.7,1.55) → top (0.1,1.95)
   const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.72, 0.08), glassMat);
@@ -231,7 +276,9 @@ export function createDetailedCar(x, z, rotation, color, options = {}) {
     smokeEmitter: null,
     explosion: null,
     bodyMaterial: bodyMat,
-    detachableParts: { fBumper, rBumper, lMirror, rMirror, antenna }
+    detachableParts: { fBumper, rBumper, lMirror, rMirror, antenna },
+    leftDoor,
+    driver: null,
   };
 }
 
@@ -364,6 +411,9 @@ export function createSportsCar(x, z, rotation, color = 0xFF0000, options = {}) 
   rMirror.name = 'rMirror';
   group.add(rMirror);
 
+  // Driver door panel
+  const leftDoor = addDriverDoor(group, -1.45, 0.18, 0.42, 0.78, 1.4, bodyMat);
+
   // No antenna on sports car — stubby nub
   const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.1, 5), carbonMat);
   antenna.position.set(-0.6, 1.15, -0.8);
@@ -454,7 +504,9 @@ export function createSportsCar(x, z, rotation, color = 0xFF0000, options = {}) 
     smokeEmitter: null,
     explosion: null,
     bodyMaterial: bodyMat,
-    detachableParts: { fBumper, rBumper, lMirror, rMirror, antenna }
+    detachableParts: { fBumper, rBumper, lMirror, rMirror, antenna },
+    leftDoor,
+    driver: null,
   };
 }
 
@@ -615,7 +667,9 @@ export function createMotorcycle(x, z, rotation, color = 0x222222, options = {})
     smokeEmitter: null,
     explosion: null,
     bodyMaterial: bodyMat,
-    detachableParts: { fBumper, rBumper, lMirror, rMirror, antenna: antennaRef }
+    detachableParts: { fBumper, rBumper, lMirror, rMirror, antenna: antennaRef },
+    leftDoor: null,
+    driver: null,
   };
 }
 
@@ -765,6 +819,9 @@ export function createPickupTruck(x, z, rotation, color = 0x5C4033, options = {}
     wheels.push(wGroup);
   }
 
+  // Driver door panel
+  const leftDoor = addDriverDoor(group, -1.2, 0.45, 0.65, 1.0, 1.3, bodyMat);
+
   group.scale.set(1.5, 1.3, 1.5);
   group.rotation.y = rotation;
   group.position.set(x, 0, z);
@@ -795,7 +852,9 @@ export function createPickupTruck(x, z, rotation, color = 0x5C4033, options = {}
     smokeEmitter: null,
     explosion: null,
     bodyMaterial: bodyMat,
-    detachableParts: { fBumper, rBumper, lMirror, rMirror, antenna }
+    detachableParts: { fBumper, rBumper, lMirror, rMirror, antenna },
+    leftDoor,
+    driver: null,
   };
 }
 
@@ -943,6 +1002,9 @@ export function createVan(x, z, rotation, color = 0xEEEEEE, options = {}) {
     wheels.push(wGroup);
   }
 
+  // Driver door panel (front-left of van cab)
+  const leftDoor = addDriverDoor(group, -1.3, 0.35, 1.45, 1.5, 1.5, bodyMat);
+
   group.scale.set(1.5, 1.2, 1.5);
   group.rotation.y = rotation;
   group.position.set(x, 0, z);
@@ -973,7 +1035,9 @@ export function createVan(x, z, rotation, color = 0xEEEEEE, options = {}) {
     smokeEmitter: null,
     explosion: null,
     bodyMaterial: bodyMat,
-    detachableParts: { fBumper, rBumper, lMirror, rMirror, antenna }
+    detachableParts: { fBumper, rBumper, lMirror, rMirror, antenna },
+    leftDoor,
+    driver: null,
   };
 }
 
@@ -1150,6 +1214,9 @@ export function createConvertible(x, z, rotation, color = 0x00CCCC, options = {}
     wheels.push(wGroup);
   }
 
+  // Driver door panel
+  const leftDoor = addDriverDoor(group, -1.15, 0.25, 0.55, 0.75, 1.5, bodyMat);
+
   group.scale.set(1.5, 1.2, 1.5);
   group.rotation.y = rotation;
   group.position.set(x, 0, z);
@@ -1180,7 +1247,9 @@ export function createConvertible(x, z, rotation, color = 0x00CCCC, options = {}
     smokeEmitter: null,
     explosion: null,
     bodyMaterial: bodyMat,
-    detachableParts: { fBumper, rBumper, lMirror, rMirror, antenna }
+    detachableParts: { fBumper, rBumper, lMirror, rMirror, antenna },
+    leftDoor,
+    driver: null,
   };
 }
 
@@ -1362,6 +1431,9 @@ export function createSUV(x, z, rotation, color = 0x222222, options = {}) {
     wheels.push(wGroup);
   }
 
+  // Driver door panel
+  const leftDoor = addDriverDoor(group, -1.25, 0.45, 0.65, 1.1, 1.5, bodyMat);
+
   group.scale.set(1.55, 1.3, 1.55);
   group.rotation.y = rotation;
   group.position.set(x, 0, z);
@@ -1392,7 +1464,9 @@ export function createSUV(x, z, rotation, color = 0x222222, options = {}) {
     smokeEmitter: null,
     explosion: null,
     bodyMaterial: bodyMat,
-    detachableParts: { fBumper, rBumper, lMirror, rMirror, antenna }
+    detachableParts: { fBumper, rBumper, lMirror, rMirror, antenna },
+    leftDoor,
+    driver: null,
   };
 }
 
@@ -1607,7 +1681,9 @@ export function createSchoolBus(x, z, rotation, options = {}) {
     smokeEmitter: null,
     explosion: null,
     bodyMaterial: bodyMat,
-    detachableParts: { fBumper, rBumper, lMirror, rMirror, antenna }
+    detachableParts: { fBumper, rBumper, lMirror, rMirror, antenna },
+    leftDoor: null,
+    driver: null,
   };
 }
 
@@ -1780,6 +1856,7 @@ export async function createTrafficCars() {
     car.speed = trafficSpeed(type);
     car.isTraffic = true;
     car.atIntersection = false;
+    attachDriverNPC(car);
     state.trafficCars.push(car);
   }
 }
@@ -1821,6 +1898,7 @@ export function spawnTrafficCar() {
   car.speed = trafficSpeed(type);
   car.isTraffic = true;
   car.atIntersection = false;
+  attachDriverNPC(car);
   return car;
 }
 

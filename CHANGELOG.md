@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.14.0] - 2026-04-06
+
+### Added
+- Carjacking animation system: door opens, NPC driver stumbles out and fades, player enters — full state machine (door-opening → ejection → entering → done)
+- Seated NPC drivers in all traffic vehicles with per-type positioning (sedan, sports, motorcycle, pickup, van)
+- Openable driver door panels on sedans, sports cars, pickups, and vans
+- Player motorcycle riding: player stays visible on bike with leaning pose, resets on dismount
+- Persistent post-explosion smoke on destroyed vehicles (bigger, darker plumes from 3 origin points)
+- Wreck cleanup system: destroyed cars removed after 15 seconds with traffic respawn
+- AABB collision for road barriers and benches
+- Init profiling: console.table with per-step timing for diagnosing load performance
+
+### Changed
+- Loading time cut from ~77s to <35s:
+  - Replaced O(n²) batched shader compilation (174 calls) with single `compileAsync` pass
+  - Fixed shader compilation targeting canvas (sRGB) instead of composer's HalfFloat render target, eliminating synchronous recompilation of ~17K shaders on first render
+  - Chunked warmup renders through full composer pipeline (bloom, SMAA, shadows) so no single frame blocks the browser
+- Traffic car count restored from 25 to 100
+- Smoke particle pool increased from 16 to 80 for post-explosion effects
+- Bench orientation fixed: benches now face away from buildings
+
 ## [0.11.0] - 2026-03-20
 
 ### Added

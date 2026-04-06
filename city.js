@@ -318,6 +318,7 @@ export async function createCity() {
       bar.position.set(cx, 0.75, bz);
       scene.add(bar);
       registerStaticMesh(bar, barrierMat);
+      pushAABB(cx, bz, 0.8, ROAD - 2, 1.5);
       for (let s = 0; s < 4; s++) {
         const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.22, (ROAD - 2) * 0.14), barrierStripeMat);
         stripe.position.set(cx, 0.2 + s * 0.37, bz);
@@ -339,6 +340,7 @@ export async function createCity() {
       bar.position.set(bx, 0.75, cz);
       scene.add(bar);
       registerStaticMesh(bar, barrierMat);
+      pushAABB(bx, cz, ROAD - 2, 0.8, 1.5);
       for (let s = 0; s < 4; s++) {
         const stripe = new THREE.Mesh(new THREE.BoxGeometry((ROAD - 2) * 0.14, 0.22, 0.82), barrierStripeMat);
         stripe.position.set(bx, 0.2 + s * 0.37, cz);

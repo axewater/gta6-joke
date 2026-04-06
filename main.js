@@ -6,7 +6,7 @@ import { createPlayer, createNPCs, createGangNPCs } from './characters.js';
 import { spawnVehicles, createTrafficCars } from './vehicles.js';
 import { updateRagdoll, checkVehiclePlayerCollision, triggerRagdoll } from './physics.js';
 import { updateNPCs, updateTrafficCars, updatePolice, updatePoliceOfficers, updateTanks, updateGangNPCs } from './ai.js';
-import { updatePlayer, updateVehicle, handleVehicleToggle, updateMoneyPickups, updateWanted, updateDeath } from './player.js';
+import { updatePlayer, updateVehicle, handleVehicleToggle, updateCarjackAnim, updateMoneyPickups, updateWanted, updateDeath } from './player.js';
 import { initInventory, updateInventory, fireWeapon, switchWeaponByNumber, cycleWeapon, openShopMenu, closeShopMenu, handleShopInput, updatePunchParticles } from './inventory.js';
 import { initUI, updateUI, isPhoneOpen } from './ui.js';
 import { initInteriors, updateInteriors } from './interiors.js';
@@ -39,6 +39,8 @@ function yieldFrame() {
 
 async function init() {
   clock = new THREE.Clock();
+  const _profile = [];
+  const _t0 = performance.now();
 
   const bar = document.getElementById('loading-bar-inner');
   const status = document.getElementById('loading-status');
@@ -108,32 +110,32 @@ async function init() {
     status.textContent = steps[i].label;
     bar.style.width = Math.round((i / total) * 100) + '%';
     await yieldFrame();
+    const _s = performance.now();
     await steps[i].fn();
+    _profile.push({ step: steps[i].label, ms: Math.round(performance.now() - _s) });
   }
 
-  // Batched async shader compilation with progress
+  // ── Shader pre-compilation (single pass) ──────────────────────────────
+  let _shaderStart = performance.now();
   const allMeshes = [];
   scene.traverse(obj => {
     if (obj.isMesh || obj.isPoints || obj.isLine) {
       allMeshes.push(obj);
-      obj.visible = false;
     }
   });
 
-  const BATCH = 100;
-  const baseWidth = steps.length / total;
-  const nextWidth = (steps.length + 1) / total;
+  status.textContent = `Compiling shaders (${allMeshes.length} meshes)...`;
+  bar.style.width = Math.round((steps.length / total) * 100) + '%';
+  await yieldFrame();
+  // Compile against the composer's HalfFloat render target so shaders
+  // match the encoding used during actual rendering. Without this,
+  // compileAsync targets the canvas (sRGB) and the first composer.render()
+  // recompiles every shader synchronously (~35 s).
+  renderer.setRenderTarget(composer.renderTarget1);
+  await renderer.compileAsync(scene, camera);
+  renderer.setRenderTarget(null);
 
-  for (let i = 0; i < allMeshes.length; i += BATCH) {
-    const end = Math.min(i + BATCH, allMeshes.length);
-    for (let j = i; j < end; j++) allMeshes[j].visible = true;
-
-    const progress = Math.min(end / allMeshes.length, 1);
-    status.textContent = `Compiling shaders... ${Math.round(progress * 100)}%`;
-    bar.style.width = Math.round((baseWidth + progress * (nextWidth - baseWidth)) * 100) + '%';
-    await yieldFrame();
-    await renderer.compileAsync(scene, camera);
-  }
+  _profile.push({ step: `Shader compilation (${allMeshes.length} meshes)`, ms: Math.round(performance.now() - _shaderStart) });
 
   // ── Starting engine (1/3): wire systems & controls ─────────────────────
   status.textContent = 'Starting engine... (1/3) wiring systems...';
@@ -210,44 +212,49 @@ async function init() {
     if (e.code === 'KeyE' && !state.isDead && !isPhoneOpen()) handleVehicleToggle();
   });
 
-  // ── Starting engine (2/3): staged warmup ────────────────────────────────
-  // Break the first render into 4 stages with yields between each so the
-  // browser never sees a single long-running frame during GPU warmup.
-  state.bloomPass.enabled = false;
-  state.smaaPass.enabled = false;
-
-  // Stage 1: Render scene WITHOUT shadows (compiles geometry/material shaders)
-  status.textContent = 'Starting engine... (2/3) compiling scene...';
-  bar.style.width = '96%';
-  await yieldFrame();
-  renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.needsUpdate = false;
-  composer.render();
-  await yieldFrame();
-
-  // Stage 2: Render WITH shadows (generates 4096x4096 shadow map)
-  status.textContent = 'Starting engine... (2/3) computing shadows...';
-  bar.style.width = '97%';
-  await yieldFrame();
-  renderer.shadowMap.autoUpdate = true;
-  renderer.shadowMap.needsUpdate = true;
-  composer.render();
-  await yieldFrame();
-
-  // Stage 3: Warm up bloom shaders
-  status.textContent = 'Starting engine... (2/3) initializing bloom...';
-  bar.style.width = '98%';
-  await yieldFrame();
+  // ── Starting engine (2/3): chunked warmup ────────────────────────────────
+  // Render the scene in chunks through the FULL composer pipeline (bloom,
+  // SMAA, shadows) so no single frame blocks the browser for more than
+  // a fraction of a second.
   state.bloomPass.enabled = true;
-  composer.render();
-  await yieldFrame();
+  state.smaaPass.enabled = true;
+  renderer.shadowMap.autoUpdate = true;
 
-  // Stage 4: Warm up SMAA shaders
-  status.textContent = 'Starting engine... (2/3) initializing anti-aliasing...';
+  const WARMUP_CHUNK = 3000;
+  let _ws1 = performance.now();
+
+  // Hide everything, then render chunk by chunk through full pipeline
+  for (let j = 0; j < allMeshes.length; j++) allMeshes[j].visible = false;
+
+  for (let i = 0; i < allMeshes.length; i += WARMUP_CHUNK) {
+    const end = Math.min(i + WARMUP_CHUNK, allMeshes.length);
+    for (let j = i; j < end; j++) allMeshes[j].visible = true;
+
+    const pct = Math.round((end / allMeshes.length) * 100);
+    status.textContent = `Starting engine... (2/3) warming up ${pct}%`;
+    bar.style.width = `${96 + Math.round(pct * 0.03)}%`;
+    await yieldFrame();
+
+    // Force shadow map update on first chunk
+    if (i === 0) renderer.shadowMap.needsUpdate = true;
+    const _cs = performance.now();
+    composer.render();
+    _profile.push({ step: `Warmup chunk ${Math.floor(i / WARMUP_CHUNK) + 1} (${end - i} meshes)`, ms: Math.round(performance.now() - _cs) });
+
+    // Hide this chunk before next (so each chunk renders in isolation)
+    for (let j = i; j < end; j++) allMeshes[j].visible = false;
+  }
+
+  // Restore all visibility and do one final full render
+  for (let j = 0; j < allMeshes.length; j++) allMeshes[j].visible = true;
+  renderer.shadowMap.needsUpdate = true;
+  status.textContent = 'Starting engine... (2/3) final render...';
   bar.style.width = '99%';
   await yieldFrame();
-  state.smaaPass.enabled = true;
+  const _fs = performance.now();
   composer.render();
+  _profile.push({ step: 'Warmup: final full render', ms: Math.round(performance.now() - _fs) });
+  _profile.push({ step: 'Warmup total', ms: Math.round(performance.now() - _ws1) });
   await yieldFrame();
 
   // ── Starting engine (3/3): launch ──────────────────────────────────────
@@ -290,6 +297,7 @@ async function init() {
   // Priority 0: Player movement (disabled while phone is open)
   registerSystem('playerMovement', (dt) => {
     if (isPhoneOpen()) return;
+    if (state.carjackAnim) { updateCarjackAnim(dt); return; }
     if (state.isInVehicle) {
       updateVehicle(dt);
       checkPlayerCarNpcCollision();
@@ -379,6 +387,10 @@ async function init() {
   if (state.isMobile) {
     registerSystem('touchControls', () => updateTouchControls());
   }
+
+  const _total = Math.round(performance.now() - _t0);
+  console.log(`%c[INIT PROFILE] Total: ${_total}ms`, 'font-weight:bold;font-size:14px;color:#ff6');
+  console.table(_profile.sort((a, b) => b.ms - a.ms));
 
   gameLoop();
 }

@@ -66,7 +66,7 @@ export const NPC_RAGDOLL_DURATION = 3.0;
 export const EXPLOSION_DURATION = 4.0;
 
 // Traffic
-export const TRAFFIC_CAR_COUNT = 25;
+export const TRAFFIC_CAR_COUNT = 100;
 export const TRAFFIC_GREEN_TIME = 12;
 export const TRAFFIC_YELLOW_TIME = 2;
 

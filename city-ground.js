@@ -9,6 +9,7 @@ import { state } from './state.js';
 import { GRID, BLOCK, ROAD, CELL, CITY_SIZE, HALF_CITY } from './constants.js';
 import { DISTRICT_MAP, getDistrict } from './city-constants.js';
 import { registerStaticMesh } from './geometry-merger.js';
+import { pushAABB } from './city-helpers.js';
 
 // ── Shared helpers ─────────────────────────────────────────────────────
 
@@ -702,22 +703,22 @@ function createBuildingLandscaping() {
 
       const side = Math.floor(Math.random() * 4);
       let bx, bz, rotY;
-      if (side === 0) { // -Z face
+      if (side === 0) { // -Z face — bench faces away from building (-Z)
         bx = b.minX + Math.random() * footprintW;
         bz = b.minZ - 3;
-        rotY = 0;
-      } else if (side === 1) { // +Z face
+        rotY = Math.PI;
+      } else if (side === 1) { // +Z face — bench faces away from building (+Z)
         bx = b.minX + Math.random() * footprintW;
         bz = b.maxZ + 3;
-        rotY = Math.PI;
-      } else if (side === 2) { // -X face
+        rotY = 0;
+      } else if (side === 2) { // -X face — bench faces away from building (-X)
         bx = b.minX - 3;
         bz = b.minZ + Math.random() * footprintD;
-        rotY = Math.PI / 2;
-      } else { // +X face
+        rotY = -Math.PI / 2;
+      } else { // +X face — bench faces away from building (+X)
         bx = b.maxX + 3;
         bz = b.minZ + Math.random() * footprintD;
-        rotY = -Math.PI / 2;
+        rotY = Math.PI / 2;
       }
 
       if (isOnRoad(bx, bz) || isInsideBuilding(bx, bz)) continue;
@@ -748,6 +749,10 @@ function createBuildingLandscaping() {
       back.rotation.y = rotY;
       scene.add(back);
       registerStaticMesh(back, benchWoodMat);
+
+      // Collision — AABB oriented with bench long axis
+      const alongX = (side === 0 || side === 1);
+      pushAABB(bx, bz, alongX ? 2.2 : 1.0, alongX ? 1.0 : 2.2, 1.0);
     }
 
     // ── Lamp posts (1-2 per building, 50% chance, only tall buildings) ──

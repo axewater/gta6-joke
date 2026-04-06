@@ -572,6 +572,7 @@ export function createPlayer() {
     rightHand: body.rightHand,
     rightForearm: body.rightForearm,
     leftForearm: body.leftForearm,
+    ridingBike: false,
     legPhase: 0,
     idle: {
       timer: 0, phase: 'none',
@@ -728,6 +729,28 @@ export async function createGangNPCs() {
       state.gangNpcs.push(gnpc);
     }
   }
+}
+
+// ── Seated driver NPC for vehicle interiors ────────────────────────────
+// Returns a small seated character mesh meant to be parented to a vehicle group.
+export function createSeatedDriver() {
+  const skinColor = SKIN_TONES[Math.floor(Math.random() * SKIN_TONES.length)];
+  const outfitColor = TROPICAL_OUTFIT_COLORS[Math.floor(Math.random() * TROPICAL_OUTFIT_COLORS.length)];
+  const body = createCharacterBody(outfitColor, 0x222233, false, skinColor);
+  const head = createCharacterHead(skinColor, {});
+  head.position.set(0, 2.2, 0);
+
+  const root = new THREE.Group();
+  root.add(body.group);
+  root.add(head);
+
+  // Sitting pose: hips bent ~90°, arms forward as if holding steering wheel
+  body.leftLeg.rotation.x  = -0.85;
+  body.rightLeg.rotation.x = -0.85;
+  body.leftArm.rotation.x  = -0.4;
+  body.rightArm.rotation.x = -0.4;
+
+  return { mesh: root, leftLeg: body.leftLeg, rightLeg: body.rightLeg };
 }
 
 // ── Police Officer ─────────────────────────────────────────────────────

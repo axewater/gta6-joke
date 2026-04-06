@@ -142,6 +142,9 @@ export const state = {
   nearInteraction: null,
   shops: [],
 
+  // Carjacking animation state machine
+  carjackAnim: null,
+
   // Quest system
   quests: {
     definitions: [],   // all quest definitions

@@ -2,11 +2,15 @@ import * as THREE from 'three';
 import { scene } from './renderer.js';
 import { state } from './state.js';
 import { VEH_MAX_HEALTH, EXPLOSION_DURATION } from './constants.js';
+import { spawnTrafficCar } from './vehicles.js';
 
-// Track active explosions, smoke emitters, and collision sparks
+// Track active explosions, smoke emitters, collision sparks, and wreck timers
 const activeExplosions = [];
 const activeSmokeEmitters = [];
 const activeCollisionSparks = [];
+const activeWrecks = [];
+
+const WRECK_LIFETIME = 15; // seconds before a destroyed car is removed
 
 // ── Pre-allocated Particle Pools ────────────────────────────────────────
 // All meshes created once at init; reused via visible toggle.
@@ -15,7 +19,7 @@ const activeCollisionSparks = [];
 const POOL_FIRE = 10;
 const POOL_SPARK = 15;
 const POOL_DEBRIS = 8;
-const POOL_SMOKE = 16;
+const POOL_SMOKE = 80;
 const POOL_LIGHT = 2;
 
 const pool = { fire: [], spark: [], debris: [], smoke: [], light: [] };
@@ -191,6 +195,7 @@ function startSmoke(car) {
 function updateSmoke(car, dt) {
   if (!car.smokeEmitter) return;
 
+  const isDestroyed = car.smokeEmitter.destroyed;
   const carPos = car.mesh.position;
   for (const p of car.smokeEmitter.particles) {
     const d = p.userData;
@@ -202,16 +207,48 @@ function updateSmoke(car, dt) {
     const worldX = carPos.x + d.offsetX * cosR - d.offsetZ * sinR;
     const worldZ = carPos.z + d.offsetX * sinR + d.offsetZ * cosR;
 
+    const wobble = isDestroyed ? 0.6 : 0.3;
+    const rise   = isDestroyed ? 7   : 3;
     p.position.set(
-      worldX + Math.sin(d.phase + d.t * 4) * 0.3,
-      carPos.y + 1.5 + d.t * 3,
-      worldZ + Math.cos(d.phase + d.t * 4) * 0.3
+      worldX + Math.sin(d.phase + d.t * 3) * wobble,
+      carPos.y + 1.5 + d.t * rise,
+      worldZ + Math.cos(d.phase + d.t * 3) * wobble
     );
 
-    const scale = 0.3 + d.t * 1.5;
+    const scale = isDestroyed ? (0.6 + d.t * 3.0) : (0.3 + d.t * 1.5);
     p.scale.set(scale, scale, scale);
-    p.material.opacity = 0.5 * (1 - d.t);
+    p.material.opacity = isDestroyed
+      ? 0.72 * (1 - d.t * 0.65)
+      : 0.5 * (1 - d.t);
   }
+}
+
+// ── Persistent post-explosion smoke ────────────────────────────────────────
+function startDestroyedSmoke(car) {
+  if (car.smokeEmitter) return;
+  const particles = [];
+  // Three origin points spread along car length: front, centre, rear
+  const pts = [{ ox: 0, oz: 2.5 }, { ox: 0.7, oz: 0 }, { ox: 0, oz: -2.5 }];
+  for (let i = 0; i < 12; i++) {
+    const p = acquire(pool.smoke);
+    if (!p) break;
+    const shade = 0x111111 + Math.floor(Math.random() * 0x222222);
+    p.material.color.setHex(shade);
+    p.material.opacity = 0;
+    p.scale.set(1, 1, 1);
+    const pt = pts[i % pts.length];
+    p.userData = {
+      offsetX: pt.ox + (Math.random() - 0.5) * 0.6,
+      offsetZ: pt.oz + (Math.random() - 0.5) * 0.6,
+      phase: Math.random() * Math.PI * 2,
+      speed: 0.45 + Math.random() * 0.45,
+      t: Math.random(),
+    };
+    particles.push(p);
+  }
+  car.smokeEmitter = { particles, destroyed: true };
+  activeSmokeEmitters.push(car);
+  activeWrecks.push({ car, timer: WRECK_LIFETIME });
 }
 
 // ── Explode Vehicle (pooled particles) ──────────────────────────────────
@@ -444,13 +481,14 @@ export function updateExplosions(dt) {
       if (e.sparks) for (const s of e.sparks) release(s);
       if (e.light) { e.light.intensity = 0; e.light._free = true; e.light = null; }
       for (const d of e.debris) release(d);
-      // Release smoke particles
+      // Release burst smoke, then start persistent destroyed smoke
       if (e.car.smokeEmitter) {
         for (const p of e.car.smokeEmitter.particles) release(p);
         e.car.smokeEmitter = null;
         const idx = activeSmokeEmitters.indexOf(e.car);
         if (idx >= 0) activeSmokeEmitters.splice(idx, 1);
       }
+      startDestroyedSmoke(e.car);
       activeExplosions.splice(i, 1);
     }
   }
@@ -475,5 +513,39 @@ export function updateExplosions(dt) {
   // Update smoke emitters
   for (const car of activeSmokeEmitters) {
     updateSmoke(car, dt);
+  }
+
+  // Wreck cleanup — remove destroyed cars after WRECK_LIFETIME seconds
+  for (let i = activeWrecks.length - 1; i >= 0; i--) {
+    const w = activeWrecks[i];
+    w.timer -= dt;
+    if (w.timer > 0) continue;
+
+    // Release smoke back to pool
+    if (w.car.smokeEmitter) {
+      for (const p of w.car.smokeEmitter.particles) release(p);
+      w.car.smokeEmitter = null;
+      const si = activeSmokeEmitters.indexOf(w.car);
+      if (si >= 0) activeSmokeEmitters.splice(si, 1);
+    }
+
+    // Remove mesh from scene
+    scene.remove(w.car.mesh);
+
+    // Remove from whichever state array owns it, respawn traffic if needed
+    let idx = state.trafficCars.indexOf(w.car);
+    if (idx >= 0) {
+      state.trafficCars.splice(idx, 1);
+      state.trafficCars.push(spawnTrafficCar());
+    } else {
+      idx = state.vehicles.indexOf(w.car);
+      if (idx >= 0) state.vehicles.splice(idx, 1);
+      else {
+        idx = state.policeCars ? state.policeCars.indexOf(w.car) : -1;
+        if (idx >= 0) state.policeCars.splice(idx, 1);
+      }
+    }
+
+    activeWrecks.splice(i, 1);
   }
 }

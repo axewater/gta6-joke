@@ -708,6 +708,14 @@ export function updateVehicle(dt) {
   v.mesh.rotation.y = v.rotation;
   v.mesh.rotation.x = v.pitchAngle;
 
+  // Keep player visible and positioned on motorcycle seat
+  // Seat is at local y=0.95 × scale 1.5 = 1.425 world; player hips are 0.55 above mesh root
+  if (state.player.ridingBike) {
+    state.player.mesh.position.set(v.x, v.vehicleY + 0.875, v.z);
+    state.player.mesh.rotation.y = v.rotation;
+    state.player.mesh.rotation.x = v.pitchAngle;
+  }
+
   const wheelSpin = v.speed * dt * 3;
   if (v.wheels) {
     for (const w of v.wheels) w.rotation.x += wheelSpin;
@@ -747,6 +755,11 @@ export function handleVehicleToggle() {
     state.player.y = 0;
     state.player.mesh.visible = true;
     state.player.mesh.position.set(state.player.x, 0, state.player.z);
+    state.player.mesh.rotation.x = 0;
+    if (state.player.ridingBike) {
+      state.player.ridingBike = false;
+      resetPlayerPose(state.player);
+    }
     state.isInVehicle = false;
     state.currentVehicle = null;
     state.camera.distance = 6;
@@ -789,23 +802,128 @@ export function handleVehicleToggle() {
 
     if (nearest) {
       if (isCarjack) {
-        const idx = state.trafficCars.indexOf(nearest);
-        if (idx >= 0) state.trafficCars.splice(idx, 1);
-        nearest.isTraffic = false;
-        nearest.speed = 0;
-        if (!nearest.wheels) nearest.wheels = [];
-        state.vehicles.push(nearest);
-        commitCrime();
-        notifyCarStolen();
-        setTimeout(() => {
-          state.trafficCars.push(spawnTrafficCar());
-        }, 20000);
+        // Snap player to driver door side and start carjack animation
+        const leftX = -Math.cos(nearest.rotation);
+        const leftZ =  Math.sin(nearest.rotation);
+        state.player.x = nearest.x + leftX * 2.2;
+        state.player.z = nearest.z + leftZ * 2.2;
+        state.player.mesh.position.set(state.player.x, 0, state.player.z);
+        state.player.mesh.rotation.y = nearest.rotation - Math.PI / 2;
+        state.carjackAnim = { step: 'door-opening', timer: 0, vehicle: nearest, ejectedDriver: null };
+        return; // actual entry finalised in updateCarjackAnim
       }
+
+      // Entering own (non-traffic) vehicle — immediate entry
       state.isInVehicle = true;
       state.currentVehicle = nearest;
-      state.player.mesh.visible = false;
+      if (nearest.vehicleType === 'motorcycle') {
+        state.player.ridingBike = true;
+        applyMotorcyclePose(state.player);
+        // Hide motorcycle's driver if somehow present
+        if (nearest.driver) nearest.driver.mesh.visible = false;
+      } else {
+        state.player.mesh.visible = false;
+      }
       state.camera.distance = 9;
       showRadioPopup();
+    }
+  }
+}
+
+// ── Motorcycle rider pose helpers ──────────────────────────────────────
+function applyMotorcyclePose(p) {
+  if (p.torso)     p.torso.rotation.x     = -0.35;
+  if (p.leftArm)   p.leftArm.rotation.x   = -0.9;
+  if (p.rightArm)  p.rightArm.rotation.x  = -0.9;
+  if (p.leftLeg)   p.leftLeg.rotation.x   =  0.7;
+  if (p.rightLeg)  p.rightLeg.rotation.x  =  0.7;
+}
+
+function resetPlayerPose(p) {
+  if (p.torso)     p.torso.rotation.x     = 0;
+  if (p.leftArm)   p.leftArm.rotation.x   = 0;
+  if (p.rightArm)  p.rightArm.rotation.x  = 0;
+  if (p.leftLeg)   p.leftLeg.rotation.x   = 0;
+  if (p.rightLeg)  p.rightLeg.rotation.x  = 0;
+}
+
+// ── Carjacking animation state machine ────────────────────────────────
+export function updateCarjackAnim(dt) {
+  const anim = state.carjackAnim;
+  if (!anim) return;
+  const v = anim.vehicle;
+  anim.timer += dt;
+
+  if (anim.step === 'door-opening') {
+    // 0–0.25s: door swings open — positive Y rotation swings rear of door outward (left)
+    const t = Math.min(anim.timer / 0.25, 1);
+    if (v.leftDoor) v.leftDoor.rotation.y = 1.3 * t;
+    if (t >= 1) { anim.step = 'npc-ejection'; anim.timer = 0; }
+
+  } else if (anim.step === 'npc-ejection') {
+    // First frame: detach driver from car and place in world
+    if (anim.timer < 0.05 && v.driver) {
+      const driverMesh = v.driver.mesh;
+      const worldPos = new THREE.Vector3();
+      driverMesh.getWorldPosition(worldPos);
+      v.mesh.remove(driverMesh);
+      scene.add(driverMesh);
+      driverMesh.position.copy(worldPos);
+      driverMesh.rotation.y = v.rotation;
+      anim.ejectedDriver = driverMesh;
+      v.driver = null;
+    }
+    // Stumble outward over 0.4s
+    if (anim.ejectedDriver) {
+      const leftX = -Math.cos(v.rotation);
+      const leftZ =  Math.sin(v.rotation);
+      anim.ejectedDriver.position.x += leftX * 4 * dt;
+      anim.ejectedDriver.position.z += leftZ * 4 * dt;
+      anim.ejectedDriver.rotation.z += 2.5 * dt;
+    }
+    if (anim.timer >= 0.4) { anim.step = 'player-entering'; anim.timer = 0; }
+
+  } else if (anim.step === 'player-entering') {
+    // 0–0.3s: door closes, player hides
+    const t = Math.min(anim.timer / 0.3, 1);
+    if (v.leftDoor) v.leftDoor.rotation.y = 1.3 * (1 - t);
+    if (anim.timer < 0.05) state.player.mesh.visible = false;
+    if (t >= 1) { anim.step = 'done'; anim.timer = 0; }
+
+  } else if (anim.step === 'done') {
+    // Finalise carjack
+    const idx = state.trafficCars.indexOf(v);
+    if (idx >= 0) state.trafficCars.splice(idx, 1);
+    v.isTraffic = false;
+    v.speed = 0;
+    if (!v.wheels) v.wheels = [];
+    state.vehicles.push(v);
+    commitCrime();
+    notifyCarStolen();
+    setTimeout(() => { state.trafficCars.push(spawnTrafficCar()); }, 20000);
+
+    state.isInVehicle = true;
+    state.currentVehicle = v;
+    if (v.vehicleType === 'motorcycle') {
+      state.player.ridingBike = true;
+      state.player.mesh.visible = true;
+      applyMotorcyclePose(state.player);
+    }
+    state.camera.distance = 9;
+    showRadioPopup();
+    state.carjackAnim = null;
+
+    // Fade out ejected driver mesh
+    if (anim.ejectedDriver) {
+      const mesh = anim.ejectedDriver;
+      // Enable transparency for fade
+      mesh.traverse(c => { if (c.isMesh && c.material) { c.material = c.material.clone(); c.material.transparent = true; } });
+      let elapsed = 0;
+      const fade = setInterval(() => {
+        elapsed += 0.1;
+        mesh.traverse(c => { if (c.isMesh && c.material) c.material.opacity = Math.max(0, 1 - elapsed); });
+        if (elapsed >= 1) { clearInterval(fade); scene.remove(mesh); }
+      }, 100);
     }
   }
 }
